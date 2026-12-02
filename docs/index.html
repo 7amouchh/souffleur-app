@@ -492,14 +492,24 @@
   }
 
   // ---------------- Capture state ----------------
+  // 2 connexions Deepgram indépendantes (une par source) plutôt qu'un seul
+  // flux "multichannel" : on avait un flux mixé en stéréo (système =
+  // canal 0, micro = canal 1) mais le Moi/Autre restait faux pour
+  // certains utilisateurs — l'encodage webm/opus du flux mixé ne garantit
+  // pas que Deepgram reçoive les 2 canaux correctement séparés. Avec 2
+  // connexions séparées (chacune 100% mono, une seule source), il n'y a
+  // plus aucune ambiguïté possible sur qui a dit quoi.
   let mediaStream = null;
-  let mediaRecorder = null;
-  let ws = null;
+  let fullRecorder = null; // enregistrement mixé, pour le téléchargement seulement
+  let micRecorder = null;
+  let sysRecorder = null;
+  let wsMic = null;
+  let wsSys = null;
   let audioCtx = null;
   let micStream = null;
   let displayStream = null;
   let micConnected = false;
-  let interimDiv = null;
+  let interimDivs = { me: null, other: null };
   let recentText = '';
   let lastSuggestionAt = 0;
   let lastTriggerAt = 0;
@@ -527,73 +537,90 @@
         return;
       }
       display.getVideoTracks().forEach((t) => t.stop());
-
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const destination = audioCtx.createMediaStreamDestination();
-      const sysSource = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
+      const sysStream = new MediaStream(audioTracks);
 
       try {
         micStream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
-        // 2 canaux séparés : gauche = audio système, droite = micro.
-        // Deepgram (multichannel=true) transcrit chaque canal séparément :
-        // on sait avec certitude lequel est "Moi", sans deviner.
-        const merger = audioCtx.createChannelMerger(2);
-        sysSource.connect(merger, 0, 0);
-        audioCtx.createMediaStreamSource(micStream).connect(merger, 0, 1);
-        merger.connect(destination);
         micConnected = true;
       } catch (e) {
         setStatus('Micro non disponible (' + e.message + '), seul le son système sera transcrit.', 'warn');
         micStream = null;
         micConnected = false;
-        sysSource.connect(destination);
       }
+
+      // Flux mixé uniquement pour le fichier audio téléchargeable en fin de
+      // réunion — jamais envoyé à Deepgram (voir note plus haut sur les 2
+      // connexions séparées).
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const destination = audioCtx.createMediaStreamDestination();
+      audioCtx.createMediaStreamSource(sysStream).connect(destination);
+      if (micConnected) audioCtx.createMediaStreamSource(micStream).connect(destination);
       mediaStream = destination.stream;
 
-      const dgParams = micConnected
-        ? 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true&multichannel=true&channels=2'
-        : 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true';
-      ws = new WebSocket('wss://api.deepgram.com/v1/listen?' + dgParams, ['token', dgKey]);
-      ws.binaryType = 'arraybuffer';
-
+      const dgParams = 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true';
       recordedChunks = [];
-      ws.onopen = () => {
+      let revealedLive = false;
+      function revealLiveOnce() {
+        if (revealedLive) return;
+        revealedLive = true;
         setupView.classList.add('hidden');
         liveView.classList.remove('hidden');
         setStatus('Connecté à Deepgram. Transcription en cours...', 'ok');
         const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
         const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-        mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
-        mediaRecorder.ondataavailable = async (e) => {
-          if (e.data && e.data.size > 0) {
-            recordedChunks.push(e.data);
-            if (ws.readyState === WebSocket.OPEN) ws.send(await e.data.arrayBuffer());
+        fullRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+        fullRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
+        fullRecorder.start(250);
+      }
+
+      function startSourceRecorder(stream, socket) {
+        const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
+        const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        rec.ondataavailable = async (e) => {
+          if (e.data && e.data.size > 0 && socket.readyState === WebSocket.OPEN) {
+            socket.send(await e.data.arrayBuffer());
           }
         };
-        mediaRecorder.start(250);
-      };
+        rec.start(250);
+        return rec;
+      }
 
-      ws.onmessage = (evt) => {
+      function handleWsMessage(evt, isMeSource) {
         try {
           const msg = JSON.parse(evt.data);
           const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
           if (!alt) return;
           const text = alt.transcript || '';
           if (!text) return;
-          let isMe = null;
-          if (micConnected && Array.isArray(msg.channel_index)) {
-            isMe = msg.channel_index[0] === 1;
-          }
-          handleTranscript(text, !!msg.is_final, alt.confidence, isMe);
+          handleTranscript(text, !!msg.is_final, alt.confidence, micConnected ? isMeSource : null);
         } catch (e) { /* ignore non-JSON frames */ }
+      }
+
+      wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + dgParams, ['token', dgKey]);
+      wsSys.binaryType = 'arraybuffer';
+      wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); };
+      wsSys.onmessage = (evt) => handleWsMessage(evt, false);
+      wsSys.onerror = () => setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err');
+      wsSys.onclose = () => {
+        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
       };
 
-      ws.onerror = () => setStatus('Erreur de connexion Deepgram (vérifie la clé API).', 'err');
-      ws.onclose = () => {
-        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram fermée.', 'warn');
-      };
+      if (micConnected) {
+        wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + dgParams, ['token', dgKey]);
+        wsMic.binaryType = 'arraybuffer';
+        wsMic.onopen = () => {
+          revealLiveOnce();
+          micRecorder = startSourceRecorder(new MediaStream(micStream.getAudioTracks()), wsMic);
+        };
+        wsMic.onmessage = (evt) => handleWsMessage(evt, true);
+        wsMic.onerror = () => setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err');
+        wsMic.onclose = () => {
+          if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (micro) fermée.', 'warn');
+        };
+      }
 
       display.getTracks().forEach((t) => t.addEventListener('ended', endMeeting));
     } catch (e) {
@@ -602,17 +629,18 @@
   }
 
   function handleTranscript(text, isFinal, confidence, isMe) {
+    const bucket = isMe ? 'me' : 'other';
     if (!isFinal) {
-      if (!interimDiv) {
-        interimDiv = document.createElement('div');
-        interimDiv.className = 'interim';
-        transcriptEl.appendChild(interimDiv);
+      if (!interimDivs[bucket]) {
+        interimDivs[bucket] = document.createElement('div');
+        interimDivs[bucket].className = 'interim';
+        transcriptEl.appendChild(interimDivs[bucket]);
       }
-      interimDiv.textContent = text;
+      interimDivs[bucket].textContent = (isMe === null ? '' : isMe ? 'Moi : ' : 'Autre : ') + text;
       transcriptEl.scrollTop = transcriptEl.scrollHeight;
       return;
     }
-    if (interimDiv) { interimDiv.remove(); interimDiv = null; }
+    if (interimDivs[bucket]) { interimDivs[bucket].remove(); interimDivs[bucket] = null; }
 
     const conf = typeof confidence === 'number' ? confidence : 1;
     finalizedLines.push({ text, isMe, confidence: conf });
@@ -694,9 +722,21 @@
         max_tokens: 220,
       }),
     });
-    if (!res.ok) throw new Error('Groq HTTP ' + res.status);
+    if (!res.ok) throw new Error('Groq HTTP ' + res.status + ' : ' + (await safeErrText(res)));
     const data = await res.json();
     return data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  }
+
+  // Remonte le vrai message d'erreur renvoyé par l'API (Groq/Gemini
+  // décrivent toujours précisément un 400 : clé invalide, modèle inconnu,
+  // prompt trop long...) plutôt que de deviner à l'aveugle.
+  async function safeErrText(res) {
+    try {
+      const j = await res.json();
+      return (j.error && (j.error.message || j.error)) || JSON.stringify(j).slice(0, 300);
+    } catch (e) {
+      try { return (await res.text()).slice(0, 300); } catch (e2) { return '(pas de détail)'; }
+    }
   }
 
   async function askGemini(key, prompt) {
@@ -708,7 +748,7 @@
         body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
       }
     );
-    if (!res.ok) throw new Error('Gemini HTTP ' + res.status);
+    if (!res.ok) throw new Error('Gemini HTTP ' + res.status + ' : ' + (await safeErrText(res)));
     const data = await res.json();
     const cand = data.candidates && data.candidates[0];
     const parts = cand && cand.content && cand.content.parts;
@@ -720,14 +760,18 @@
   }
 
   function endMeeting() {
-    try { mediaRecorder && mediaRecorder.state !== 'inactive' && mediaRecorder.stop(); } catch (e) {}
+    try { fullRecorder && fullRecorder.state !== 'inactive' && fullRecorder.stop(); } catch (e) {}
+    try { micRecorder && micRecorder.state !== 'inactive' && micRecorder.stop(); } catch (e) {}
+    try { sysRecorder && sysRecorder.state !== 'inactive' && sysRecorder.stop(); } catch (e) {}
     try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { displayStream && displayStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { micStream && micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { audioCtx && audioCtx.state !== 'closed' && audioCtx.close(); } catch (e) {}
     displayStream = null; micStream = null; audioCtx = null;
-    try { ws && ws.readyState === WebSocket.OPEN && ws.close(); } catch (e) {}
-    if (interimDiv) { interimDiv.remove(); interimDiv = null; }
+    try { wsSys && wsSys.readyState === WebSocket.OPEN && wsSys.close(); } catch (e) {}
+    try { wsMic && wsMic.readyState === WebSocket.OPEN && wsMic.close(); } catch (e) {}
+    micConnected = false;
+    ['me', 'other'].forEach((k) => { if (interimDivs[k]) { interimDivs[k].remove(); interimDivs[k] = null; } });
 
     liveView.classList.add('hidden');
     openFinalize();
