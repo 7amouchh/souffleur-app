@@ -113,7 +113,8 @@
   .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--border); color: var(--muted); margin-left: 8px; }
   .badge.ok { background: #12331f; color: var(--ok); }
   .badge.warn { background: #332a12; color: var(--warn); }
-  .cards { display: flex; gap: 10px; }
+  .cards { display: flex; gap: 10px; flex-wrap: wrap; }
+  #topicCards .card { flex: 1 1 220px; cursor: pointer; }
   .card {
     flex: 1; border: 1px solid var(--border); border-radius: 8px; padding: 14px;
     cursor: pointer; background: #0f1115;
@@ -202,6 +203,10 @@
 
       <div class="panel hidden" id="stepTopic">
         <h2>Sujet de la réunion</h2>
+        <div id="topicListWrap" class="hidden">
+          <label>Sujet suivi par le projet Daijour</label>
+          <div class="cards" id="topicCards"></div>
+        </div>
         <label>Sujet / titre</label>
         <input type="text" id="topicInput" placeholder="Ex : Point archi du jeudi" />
         <label>Notes de préparation / contexte (optionnel)</label>
@@ -314,6 +319,8 @@
   const geminiKeyEl = $('geminiKey');
   const contextEl = $('context');
   const topicInput = $('topicInput');
+  const topicListWrap = $('topicListWrap');
+  const topicCardsEl = $('topicCards');
   const cardDaijour = $('cardDaijour');
   const cardStandard = $('cardStandard');
   const startBtn = $('startBtn');
@@ -351,6 +358,40 @@
   let meetingType = 'standard';
   let triggerKeywords = [];
   let actions = [];
+
+  // Liste de repli des sujets suivis par le projet Daijour (portée de
+  // l'app mobile : se corrige à la main ici si la liste change côté
+  // base de connaissances ; pas de sync Drive sur le web pour l'instant).
+  const DAIJOUR_TOPICS = [
+    "Audit d'architecture du train",
+    'Fabric (programme, calendrier, onboarding)',
+    'Power BI Cloud ↔ Bleu (blocage DMZ / gateway)',
+    'DB on Blue (Black Panther, GPS/CSU Workforce)',
+    'TTM / Enterprise Agreement Lifecycle',
+    'BIDA / Sales Analytics (PSTGR-662)',
+    "Train review et vision d'architecture 2027",
+    'Usages BI et catalogue Data & AI',
+    'IA appliquée à la BI et cohérence des chatbots',
+    'Automatisation et IA du processus PO',
+    'Internal Performance dashboard',
+    'NewCo / Mosaïque',
+  ];
+
+  function renderTopicCards() {
+    topicCardsEl.innerHTML = '';
+    DAIJOUR_TOPICS.forEach((t) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = '<h4>' + escapeHtml(t) + '</h4>';
+      card.addEventListener('click', () => {
+        topicInput.value = t;
+        topicCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
+        card.classList.add('selected');
+      });
+      topicCardsEl.appendChild(card);
+    });
+  }
+  renderTopicCards();
 
   // ---------------- Config / persistence ----------------
   function loadConfig() {
@@ -421,7 +462,10 @@
     [stepType, stepTopic, stepChecklist].forEach((el) => el.classList.add('hidden'));
     [stepDot1, stepDot2, stepDot3].forEach((el) => el.classList.remove('active'));
     if (n === 1) { stepType.classList.remove('hidden'); stepDot1.classList.add('active'); }
-    if (n === 2) { stepTopic.classList.remove('hidden'); stepDot2.classList.add('active'); }
+    if (n === 2) {
+      stepTopic.classList.remove('hidden'); stepDot2.classList.add('active');
+      topicListWrap.classList.toggle('hidden', meetingType !== 'daijour');
+    }
     if (n === 3) { stepChecklist.classList.remove('hidden'); stepDot3.classList.add('active'); }
   }
   $('toStep2Btn').addEventListener('click', () => showStep(2));
@@ -462,6 +506,7 @@
   let finalizedLines = []; // {text, isMe, confidence}
   let recordedChunks = [];
   let audioBlobUrl = null;
+  let correctionOk = false;
 
   startBtn.addEventListener('click', startMeeting);
   stopBtn.addEventListener('click', endMeeting);
@@ -488,7 +533,9 @@
       const sysSource = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
 
       try {
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
         // 2 canaux séparés : gauche = audio système, droite = micro.
         // Deepgram (multichannel=true) transcrit chaque canal séparément :
         // on sait avec certitude lequel est "Moi", sans deviner.
@@ -654,7 +701,7 @@
 
   async function askGemini(key, prompt) {
     const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=' + encodeURIComponent(key),
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(key),
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -693,6 +740,7 @@
     summaryTextEl.value = '';
     correctedTextEl.value = '';
     correctedTextEl.classList.add('hidden');
+    correctionOk = false;
     finalizeTranscriptEl.innerHTML = '';
     finalizedLines.forEach((line, idx) => {
       const div = document.createElement('div');
@@ -737,10 +785,17 @@
       let answer = null;
       if (groqKey) answer = await askGroq(groqKey, prompt);
       if (!answer && geminiKey) answer = await askGemini(geminiKey, prompt);
-      correctedTextEl.value = answer || 'Pas de clé Groq/Gemini renseignée.';
+      if (answer) {
+        correctedTextEl.value = answer;
+        correctionOk = true;
+      } else {
+        correctedTextEl.value = 'Pas de clé Groq/Gemini renseignée.';
+        correctionOk = false;
+      }
       correctedTextEl.classList.remove('hidden');
     } catch (e) {
-      correctedTextEl.value = 'Erreur : ' + e.message;
+      correctedTextEl.value = 'Erreur lors de la correction : ' + e.message;
+      correctionOk = false;
       correctedTextEl.classList.remove('hidden');
     }
     autoCorrectBtn.disabled = false;
@@ -750,8 +805,8 @@
   genSummaryBtn.addEventListener('click', async () => {
     const groqKey = groqKeyEl.value.trim();
     const geminiKey = geminiKeyEl.value.trim();
-    const source = correctedTextEl.value.trim() ||
-      finalizedLines.map((l) => (l.isMe ? 'Moi' : 'Autre') + ': ' + l.text).join('\n');
+    const source = (correctionOk && correctedTextEl.value.trim()) ||
+      finalizedLines.map((l) => (l.isMe === null ? 'Intervenant' : l.isMe ? 'Moi' : 'Autre') + ': ' + l.text).join('\n');
     const prompt = 'Résume cette réunion en 4-6 phrases maximum, clair et factuel :\n\n' + source;
     genSummaryBtn.disabled = true;
     genSummaryBtn.textContent = 'Génération...';
