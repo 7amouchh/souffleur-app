@@ -11,6 +11,9 @@
     --text: #e6e8ec;
     --muted: #8b92a3;
     --accent: #4f8cff;
+    --souffleur: #9b6bff;
+    --souffleur-bg: #1c1530;
+    --souffleur-border: #3a2a66;
     --warn: #e8a33d;
     --ok: #3dd68c;
     --err: #ff6b6b;
@@ -22,8 +25,9 @@
     background: var(--bg);
     color: var(--text);
   }
-  .wrap { max-width: 920px; margin: 0 auto; padding: 24px 16px 80px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 24px 16px 80px; }
+  h1 { font-size: 20px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+  h1 .logo { color: var(--souffleur); }
   h3 { font-size: 15px; margin: 0 0 8px; }
   .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
   .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
@@ -40,6 +44,9 @@
     margin-bottom: 16px;
   }
   .panel h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .step-indicator { display: flex; gap: 8px; margin-bottom: 16px; font-size: 12px; color: var(--muted); }
+  .step-indicator span { padding: 4px 10px; border-radius: 12px; border: 1px solid var(--border); }
+  .step-indicator span.active { color: var(--text); border-color: var(--accent); background: #142038; }
   label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
   input[type=text], input[type=password], textarea {
     width: 100%;
@@ -71,8 +78,10 @@
   .status.ok { color: var(--ok); }
   .status.warn { color: var(--warn); }
   .status.err { color: var(--err); }
+  .live-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 800px) { .live-grid { grid-template-columns: 1fr; } }
   #transcript, .transcript-view {
-    max-height: 320px;
+    max-height: 420px;
     overflow-y: auto;
     font-size: 14px;
     line-height: 1.6;
@@ -82,10 +91,17 @@
   .tline .spk { font-weight: 700; margin-right: 6px; }
   .tline .spk.me { color: var(--accent); }
   .interim { color: var(--muted); font-style: italic; }
+  .souffleur-panel {
+    background: var(--souffleur-bg);
+    border: 1px solid var(--souffleur-border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .souffleur-panel h2 { color: var(--souffleur); }
   #suggestions .item {
-    background: #11261c;
-    border: 1px solid #1e3d2d;
-    border-left: 3px solid var(--ok);
+    background: #241a3d;
+    border: 1px solid var(--souffleur-border);
+    border-left: 3px solid var(--souffleur);
     border-radius: 6px;
     padding: 10px 12px;
     margin-bottom: 10px;
@@ -111,7 +127,7 @@
     padding: 4px 10px; font-size: 12px; display: flex; align-items: center; gap: 6px;
   }
   .chip button { background: none; border: none; color: var(--muted); padding: 0; font-size: 13px; cursor: pointer; }
-  .checklist-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+  .checklist-item { padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
   .checklist-item:last-child { border-bottom: none; }
   .history-item { border-bottom: 1px solid var(--border); padding: 10px 0; cursor: pointer; }
   .history-item:last-child { border-bottom: none; }
@@ -133,8 +149,8 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>Souffleur Web <span class="badge">v2 – parcours complet</span></h1>
-  <div class="sub">Capture l'audio système de ce PC (partage d'écran) + ton micro, transcrit en direct. Rien à installer.</div>
+  <h1><span class="logo">🗣️</span> Souffleur Web <span class="badge">v3</span></h1>
+  <div class="sub">Capture l'audio système de ce PC (partage d'écran) + ton micro sur 2 canaux séparés, transcrit en direct. Rien à installer.</div>
 
   <div class="tabs">
     <button id="tabMeetingBtn" class="active">Réunion</button>
@@ -158,13 +174,19 @@
           <input type="password" id="geminiKey" placeholder="AIza..." />
         </div>
       </div>
-      <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement.</div>
+      <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement. L'historique des réunions est lui aussi stocké seulement dans ce navigateur, sur ce PC.</div>
     </div>
 
-    <!-- ===== SETUP (A-to-Z wizard, phase before capture) ===== -->
+    <!-- ===== SETUP WIZARD (écrans séparés, comme le mobile) ===== -->
     <div id="setupView">
-      <div class="panel">
-        <h2>1. Type de réunion</h2>
+      <div class="step-indicator">
+        <span id="stepDot1">1. Type</span>
+        <span id="stepDot2">2. Sujet</span>
+        <span id="stepDot3">3. Checklist</span>
+      </div>
+
+      <div class="panel" id="stepType">
+        <h2>Type de réunion</h2>
         <div class="cards">
           <div class="card" id="cardDaijour">
             <h4>Daijour</h4>
@@ -175,19 +197,24 @@
             <p>Réunion ponctuelle, pas de suivi particulier.</p>
           </div>
         </div>
-        <label>Sujet / titre de la réunion</label>
+        <div class="controls"><button id="toStep2Btn">Suivant</button></div>
+      </div>
+
+      <div class="panel hidden" id="stepTopic">
+        <h2>Sujet de la réunion</h2>
+        <label>Sujet / titre</label>
         <input type="text" id="topicInput" placeholder="Ex : Point archi du jeudi" />
         <label>Notes de préparation / contexte (optionnel)</label>
         <textarea id="context" placeholder="Colle ici ce que tu as préparé pour cette réunion : sujets, chiffres clés, points d'attention..."></textarea>
+        <div class="controls">
+          <button class="secondary" id="backTo1Btn">Précédent</button>
+          <button id="toStep3Btn">Suivant</button>
+        </div>
       </div>
 
-      <div class="panel">
-        <h2>2. Avant de commencer</h2>
+      <div class="panel hidden" id="stepChecklist">
+        <h2>Avant de commencer</h2>
         <div class="checklist-item">
-          <span>Calibration vocale <span class="hint" id="pitchStatus">(non configurée)</span></span>
-          <button class="secondary small" id="trainVoiceBtn">Entraîner ma voix</button>
-        </div>
-        <div class="checklist-item" style="display:block;">
           <div style="display:flex; justify-content:space-between; align-items:center;">
             <span>Mots-clés déclencheurs</span>
           </div>
@@ -198,55 +225,68 @@
           </div>
           <div class="hint">Toute phrase contenant un de ces mots déclenche automatiquement une suggestion.</div>
         </div>
-      </div>
-
-      <div class="panel">
+        <div class="checklist-item">
+          Ton micro et le son système seront envoyés à Deepgram sur 2 canaux séparés : ça permet de distinguer fiablement "Moi" des autres intervenants, sans calibration nécessaire.
+        </div>
         <div class="controls">
+          <button class="secondary" id="backTo2Btn">Précédent</button>
           <button id="startBtn">Démarrer l'écoute</button>
         </div>
-        <div class="status" id="status">Prêt. Au démarrage, choisis "Tout l'écran" et coche "Partager l'audio système" dans la fenêtre Chrome.</div>
+        <div class="status" id="status">Au démarrage, choisis "Tout l'écran" et coche "Partager l'audio système" dans la fenêtre Chrome.</div>
       </div>
     </div>
 
-    <!-- ===== LIVE (capture in progress) ===== -->
+    <!-- ===== LIVE (capture in progress) : 2 colonnes ===== -->
     <div id="liveView" class="hidden">
       <div class="panel">
-        <h2>Capture en cours</h2>
         <div class="controls">
           <button id="stopBtn" class="secondary">Terminer la réunion</button>
         </div>
         <div class="status" id="liveStatus"></div>
       </div>
-      <div class="panel">
-        <h2>Transcription en direct</h2>
-        <div id="transcript"></div>
-      </div>
-      <div class="panel">
-        <h2>Suggestions</h2>
-        <div id="suggestions"><div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div></div>
+      <div class="live-grid">
+        <div class="panel">
+          <h2>Transcription en direct</h2>
+          <div id="transcript"></div>
+        </div>
+        <div class="souffleur-panel">
+          <h2>🗣️ Souffleur</h2>
+          <div id="suggestions"><div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div></div>
+        </div>
       </div>
     </div>
 
     <!-- ===== FINALIZE (review/correct/summarize) ===== -->
     <div id="finalizeView" class="hidden">
       <div class="panel">
-        <h2>3. Relecture &amp; corrections</h2>
+        <h2>Relecture &amp; corrections</h2>
         <div class="hint">Les lignes en orange sont celles où la transcription est incertaine — clique dessus pour corriger.</div>
         <div class="transcript-view" id="finalizeTranscript"></div>
+        <div class="controls">
+          <button class="secondary small" id="autoCorrectBtn">Corriger automatiquement (IA)</button>
+        </div>
+        <textarea id="correctedText" class="hidden" style="min-height:160px; margin-top:8px;" placeholder="Transcription corrigée par l'IA..."></textarea>
       </div>
       <div class="panel">
-        <h2>4. Résumé</h2>
+        <h2>Résumé</h2>
         <div class="controls">
           <button class="secondary small" id="genSummaryBtn">Générer un résumé (IA)</button>
         </div>
         <textarea id="summaryText" style="min-height:120px; margin-top:8px;" placeholder="Résumé de la réunion..."></textarea>
       </div>
       <div class="panel">
-        <h2>5. Actions à faire</h2>
+        <h2>Actions à faire</h2>
         <div id="actionsList"></div>
         <div class="controls">
           <input type="text" id="newActionInput" placeholder="Nouvelle action..." style="flex:1;" />
           <button class="secondary small" id="addActionBtn">Ajouter</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Enregistrement audio</h2>
+        <div class="controls">
+          <a id="downloadAudioLink" class="hidden"><button class="secondary small" type="button">Télécharger l'audio (.webm)</button></a>
+          <span class="hint" id="noAudioHint">Pas d'enregistrement disponible.</span>
         </div>
       </div>
       <div class="panel">
@@ -260,18 +300,8 @@
   <div id="tabHistory" class="hidden">
     <div class="panel">
       <h2>Réunions précédentes</h2>
+      <div class="hint">Stocké uniquement dans ce navigateur, sur ce PC — pas synchronisé ailleurs pour l'instant.</div>
       <div id="historyList"><div class="hint">Aucune réunion enregistrée pour l'instant.</div></div>
-    </div>
-  </div>
-</div>
-
-<!-- Voice training modal -->
-<div class="modal-overlay hidden" id="trainModal">
-  <div class="modal">
-    <div class="big" id="trainText">Prêt à t'entraîner ?</div>
-    <div class="controls" style="justify-content:center;">
-      <button id="trainStartBtn">Commencer</button>
-      <button class="secondary" id="trainCancelBtn">Annuler</button>
     </div>
   </div>
 </div>
@@ -297,6 +327,8 @@
   const liveView = $('liveView');
   const finalizeView = $('finalizeView');
   const finalizeTranscriptEl = $('finalizeTranscript');
+  const autoCorrectBtn = $('autoCorrectBtn');
+  const correctedTextEl = $('correctedText');
   const summaryTextEl = $('summaryText');
   const genSummaryBtn = $('genSummaryBtn');
   const actionsListEl = $('actionsList');
@@ -307,19 +339,17 @@
   const tabMeeting = $('tabMeeting');
   const tabHistory = $('tabHistory');
   const historyListEl = $('historyList');
-  const pitchStatusEl = $('pitchStatus');
-  const trainVoiceBtn = $('trainVoiceBtn');
   const keywordChipsEl = $('keywordChips');
   const newKeywordInput = $('newKeywordInput');
   const addKeywordBtn = $('addKeywordBtn');
-  const trainModal = $('trainModal');
-  const trainText = $('trainText');
-  const trainStartBtn = $('trainStartBtn');
-  const trainCancelBtn = $('trainCancelBtn');
+  const downloadAudioLink = $('downloadAudioLink');
+  const noAudioHint = $('noAudioHint');
+
+  const stepType = $('stepType'), stepTopic = $('stepTopic'), stepChecklist = $('stepChecklist');
+  const stepDot1 = $('stepDot1'), stepDot2 = $('stepDot2'), stepDot3 = $('stepDot3');
 
   let meetingType = 'standard';
   let triggerKeywords = [];
-  let enrolledPitchHz = null;
   let actions = [];
 
   // ---------------- Config / persistence ----------------
@@ -337,12 +367,7 @@
     try {
       triggerKeywords = JSON.parse(localStorage.getItem('souffleur_web_keywords') || '[]');
     } catch (e) { triggerKeywords = []; }
-    try {
-      const p = localStorage.getItem('souffleur_web_pitch_hz');
-      enrolledPitchHz = p ? parseFloat(p) : null;
-    } catch (e) { enrolledPitchHz = null; }
     renderKeywordChips();
-    renderPitchStatus();
   }
   function saveConfig() {
     try {
@@ -355,12 +380,6 @@
     } catch (e) { /* ignore */ }
   }
   [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl].forEach((el) => el.addEventListener('change', saveConfig));
-
-  function renderPitchStatus() {
-    pitchStatusEl.textContent = enrolledPitchHz
-      ? '(configurée : ' + Math.round(enrolledPitchHz) + ' Hz)'
-      : '(non configurée)';
-  }
 
   function renderKeywordChips() {
     keywordChipsEl.innerHTML = '';
@@ -397,6 +416,19 @@
     cardDaijour.classList.remove('selected');
   });
 
+  // ---------------- Wizard steps ----------------
+  function showStep(n) {
+    [stepType, stepTopic, stepChecklist].forEach((el) => el.classList.add('hidden'));
+    [stepDot1, stepDot2, stepDot3].forEach((el) => el.classList.remove('active'));
+    if (n === 1) { stepType.classList.remove('hidden'); stepDot1.classList.add('active'); }
+    if (n === 2) { stepTopic.classList.remove('hidden'); stepDot2.classList.add('active'); }
+    if (n === 3) { stepChecklist.classList.remove('hidden'); stepDot3.classList.add('active'); }
+  }
+  $('toStep2Btn').addEventListener('click', () => showStep(2));
+  $('backTo1Btn').addEventListener('click', () => showStep(1));
+  $('toStep3Btn').addEventListener('click', () => showStep(3));
+  $('backTo2Btn').addEventListener('click', () => showStep(2));
+
   // ---------------- Tabs ----------------
   tabMeetingBtn.addEventListener('click', () => {
     tabMeetingBtn.classList.add('active'); tabHistoryBtn.classList.remove('active');
@@ -415,125 +447,6 @@
     liveStatusEl.className = 'status' + (kind ? ' ' + kind : '');
   }
 
-  // ---------------- Pitch estimation (ported from the mobile app) ----------------
-  // Autocorrelation par petites fenêtres, médiane des fenêtres voisées.
-  // Volontairement simple : un indice de timbre, pas une vraie biométrie.
-  function framePitchHz(frame, sampleRate) {
-    const n = frame.length;
-    let energy = 0;
-    for (let i = 0; i < n; i++) energy += frame[i] * frame[i];
-    if (energy / n < 1e-5) return null;
-    const minLag = Math.floor(sampleRate / 350);
-    const maxLag = Math.floor(sampleRate / 70);
-    if (maxLag >= n) return null;
-    let bestCorr = 0, bestLag = -1;
-    for (let lag = minLag; lag <= maxLag; lag++) {
-      let corr = 0;
-      for (let i = 0; i < n - lag; i++) corr += frame[i] * frame[i + lag];
-      if (corr > bestCorr) { bestCorr = corr; bestLag = lag; }
-    }
-    if (bestLag <= 0) return null;
-    let norm = 0;
-    for (let i = 0; i < n - bestLag; i++) norm += frame[i] * frame[i];
-    if (norm <= 0 || bestCorr / norm < 0.3) return null;
-    return sampleRate / bestLag;
-  }
-  function estimatePitchFromBuffer(samples, sampleRate) {
-    const frameMs = 30;
-    const frameLen = Math.round(sampleRate * frameMs / 1000);
-    const hop = Math.floor(frameLen / 2);
-    const pitches = [];
-    for (let start = 0; start + frameLen <= samples.length; start += hop) {
-      const f = framePitchHz(samples.subarray(start, start + frameLen), sampleRate);
-      if (f != null) pitches.push(f);
-    }
-    if (pitches.length < 3) return null;
-    pitches.sort((a, b) => a - b);
-    return pitches[Math.floor(pitches.length / 2)];
-  }
-
-  // ---------------- Voice training (3 takes x 4s, mic-only) ----------------
-  let trainCancelled = false;
-  trainVoiceBtn.addEventListener('click', () => {
-    trainCancelled = false;
-    trainModal.classList.remove('hidden');
-    trainText.textContent = 'On va enregistrer 3 courtes prises de ta voix (4 secondes chacune) pour reconnaître "Moi" pendant les réunions.';
-    trainStartBtn.classList.remove('hidden');
-    trainStartBtn.onclick = runVoiceTraining;
-  });
-  trainCancelBtn.addEventListener('click', () => {
-    trainCancelled = true;
-    trainModal.classList.add('hidden');
-  });
-
-  async function runVoiceTraining() {
-    trainStartBtn.classList.add('hidden');
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (e) {
-      trainText.textContent = 'Micro refusé ou indisponible : ' + e.message;
-      return;
-    }
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const source = ctx.createMediaStreamSource(stream);
-    const processor = ctx.createScriptProcessor(4096, 1, 1);
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    source.connect(processor);
-    processor.connect(gain);
-    gain.connect(ctx.destination);
-
-    const prompts = [
-      'Dis par exemple : « Bonjour, je m\'appelle Mohamed, et aujourd\'hui… »',
-      'Continue à parler normalement, n\'importe quel sujet te va.',
-      'Encore quelques mots, comme dans une vraie réunion.',
-    ];
-    const pitches = [];
-
-    for (let take = 0; take < 3 && !trainCancelled; take++) {
-      trainText.textContent = prompts[take];
-      const samples = [];
-      processor.onaudioprocess = (e) => {
-        samples.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-      };
-      for (let s = 4; s > 0 && !trainCancelled; s--) {
-        trainText.textContent = prompts[take] + '  (' + s + ')';
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-      processor.onaudioprocess = null;
-      if (trainCancelled) break;
-      const total = samples.reduce((a, b) => a + b.length, 0);
-      const merged = new Float32Array(total);
-      let off = 0;
-      for (const chunk of samples) { merged.set(chunk, off); off += chunk.length; }
-      const pitch = estimatePitchFromBuffer(merged, ctx.sampleRate);
-      if (pitch != null) pitches.push(pitch);
-      if (take < 2 && !trainCancelled) {
-        trainText.textContent = 'Prise suivante dans un instant...';
-        await new Promise((r) => setTimeout(r, 900));
-      }
-    }
-
-    stream.getTracks().forEach((t) => t.stop());
-    try { processor.disconnect(); source.disconnect(); gain.disconnect(); ctx.close(); } catch (e) {}
-
-    if (trainCancelled) { trainModal.classList.add('hidden'); return; }
-
-    if (pitches.length === 0) {
-      trainText.textContent = 'Aucune prise exploitable (trop de bruit, ou micro coupé). Réessaie.';
-      trainStartBtn.classList.remove('hidden');
-      return;
-    }
-    pitches.sort((a, b) => a - b);
-    enrolledPitchHz = pitches[Math.floor(pitches.length / 2)];
-    try { localStorage.setItem('souffleur_web_pitch_hz', String(enrolledPitchHz)); } catch (e) {}
-    renderPitchStatus();
-    trainText.textContent = 'Voix enregistrée (' + Math.round(enrolledPitchHz) + ' Hz) !';
-    await new Promise((r) => setTimeout(r, 1200));
-    trainModal.classList.add('hidden');
-  }
-
   // ---------------- Capture state ----------------
   let mediaStream = null;
   let mediaRecorder = null;
@@ -541,13 +454,14 @@
   let audioCtx = null;
   let micStream = null;
   let displayStream = null;
-  let micAnalysisCtx = null;
+  let micConnected = false;
   let interimDiv = null;
   let recentText = '';
   let lastSuggestionAt = 0;
   let lastTriggerAt = 0;
-  let currentSpeakerIsMe = null; // null = inconnu
   let finalizedLines = []; // {text, isMe, confidence}
+  let recordedChunks = [];
+  let audioBlobUrl = null;
 
   startBtn.addEventListener('click', startMeeting);
   stopBtn.addEventListener('click', endMeeting);
@@ -571,24 +485,33 @@
 
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const destination = audioCtx.createMediaStreamDestination();
-      audioCtx.createMediaStreamSource(new MediaStream(audioTracks)).connect(destination);
+      const sysSource = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
 
       try {
         micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        audioCtx.createMediaStreamSource(micStream).connect(destination);
-        startMicPitchMonitor(micStream);
+        // 2 canaux séparés : gauche = audio système, droite = micro.
+        // Deepgram (multichannel=true) transcrit chaque canal séparément :
+        // on sait avec certitude lequel est "Moi", sans deviner.
+        const merger = audioCtx.createChannelMerger(2);
+        sysSource.connect(merger, 0, 0);
+        audioCtx.createMediaStreamSource(micStream).connect(merger, 0, 1);
+        merger.connect(destination);
+        micConnected = true;
       } catch (e) {
         setStatus('Micro non disponible (' + e.message + '), seul le son système sera transcrit.', 'warn');
         micStream = null;
+        micConnected = false;
+        sysSource.connect(destination);
       }
       mediaStream = destination.stream;
 
-      ws = new WebSocket(
-        'wss://api.deepgram.com/v1/listen?model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true&diarize=true',
-        ['token', dgKey]
-      );
+      const dgParams = micConnected
+        ? 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true&multichannel=true&channels=2'
+        : 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true';
+      ws = new WebSocket('wss://api.deepgram.com/v1/listen?' + dgParams, ['token', dgKey]);
       ws.binaryType = 'arraybuffer';
 
+      recordedChunks = [];
       ws.onopen = () => {
         setupView.classList.add('hidden');
         liveView.classList.remove('hidden');
@@ -597,8 +520,9 @@
         const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
         mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
         mediaRecorder.ondataavailable = async (e) => {
-          if (e.data && e.data.size > 0 && ws.readyState === WebSocket.OPEN) {
-            ws.send(await e.data.arrayBuffer());
+          if (e.data && e.data.size > 0) {
+            recordedChunks.push(e.data);
+            if (ws.readyState === WebSocket.OPEN) ws.send(await e.data.arrayBuffer());
           }
         };
         mediaRecorder.start(250);
@@ -611,7 +535,11 @@
           if (!alt) return;
           const text = alt.transcript || '';
           if (!text) return;
-          handleTranscript(text, !!msg.is_final, alt.confidence);
+          let isMe = null;
+          if (micConnected && Array.isArray(msg.channel_index)) {
+            isMe = msg.channel_index[0] === 1;
+          }
+          handleTranscript(text, !!msg.is_final, alt.confidence, isMe);
         } catch (e) { /* ignore non-JSON frames */ }
       };
 
@@ -626,40 +554,7 @@
     }
   }
 
-  // Analyse continue (toutes les ~400ms) de la hauteur de voix captée sur le
-  // micro seul, comparée à l'empreinte entraînée, pour taguer "Moi" / "Autre"
-  // sur les lignes de transcription qui arrivent au même moment.
-  function startMicPitchMonitor(stream) {
-    if (!enrolledPitchHz) { currentSpeakerIsMe = null; return; }
-    micAnalysisCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const source = micAnalysisCtx.createMediaStreamSource(stream);
-    const processor = micAnalysisCtx.createScriptProcessor(4096, 1, 1);
-    const gain = micAnalysisCtx.createGain();
-    gain.gain.value = 0;
-    source.connect(processor);
-    processor.connect(gain);
-    gain.connect(micAnalysisCtx.destination);
-    let buffer = [];
-    processor.onaudioprocess = (e) => {
-      buffer.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-      const total = buffer.reduce((a, b) => a + b.length, 0);
-      if (total < micAnalysisCtx.sampleRate * 0.4) return; // ~400ms de contexte
-      const merged = new Float32Array(total);
-      let off = 0;
-      for (const c of buffer) { merged.set(c, off); off += c.length; }
-      buffer = [];
-      const p = estimatePitchFromBuffer(merged, micAnalysisCtx.sampleRate);
-      if (p == null) return; // silence côté micro : on ne change pas l'état
-      const tolerance = enrolledPitchHz * 0.18;
-      currentSpeakerIsMe = Math.abs(p - enrolledPitchHz) <= tolerance;
-    };
-  }
-  function stopMicPitchMonitor() {
-    try { micAnalysisCtx && micAnalysisCtx.state !== 'closed' && micAnalysisCtx.close(); } catch (e) {}
-    micAnalysisCtx = null;
-  }
-
-  function handleTranscript(text, isFinal, confidence) {
+  function handleTranscript(text, isFinal, confidence, isMe) {
     if (!isFinal) {
       if (!interimDiv) {
         interimDiv = document.createElement('div');
@@ -672,7 +567,6 @@
     }
     if (interimDiv) { interimDiv.remove(); interimDiv = null; }
 
-    const isMe = currentSpeakerIsMe;
     const conf = typeof confidence === 'number' ? confidence : 1;
     finalizedLines.push({ text, isMe, confidence: conf });
 
@@ -784,7 +678,6 @@
     try { displayStream && displayStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { micStream && micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { audioCtx && audioCtx.state !== 'closed' && audioCtx.close(); } catch (e) {}
-    stopMicPitchMonitor();
     displayStream = null; micStream = null; audioCtx = null;
     try { ws && ws.readyState === WebSocket.OPEN && ws.close(); } catch (e) {}
     if (interimDiv) { interimDiv.remove(); interimDiv = null; }
@@ -798,6 +691,8 @@
     actions = [];
     renderActions();
     summaryTextEl.value = '';
+    correctedTextEl.value = '';
+    correctedTextEl.classList.add('hidden');
     finalizeTranscriptEl.innerHTML = '';
     finalizedLines.forEach((line, idx) => {
       const div = document.createElement('div');
@@ -812,14 +707,52 @@
       });
       finalizeTranscriptEl.appendChild(div);
     });
+
+    if (recordedChunks.length > 0) {
+      if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
+      const blob = new Blob(recordedChunks, { type: 'audio/webm' });
+      audioBlobUrl = URL.createObjectURL(blob);
+      downloadAudioLink.href = audioBlobUrl;
+      downloadAudioLink.download = 'souffleur-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.webm';
+      downloadAudioLink.classList.remove('hidden');
+      noAudioHint.classList.add('hidden');
+    } else {
+      downloadAudioLink.classList.add('hidden');
+      noAudioHint.classList.remove('hidden');
+    }
+
     finalizeView.classList.remove('hidden');
   }
+
+  autoCorrectBtn.addEventListener('click', async () => {
+    const groqKey = groqKeyEl.value.trim();
+    const geminiKey = geminiKeyEl.value.trim();
+    const fullText = finalizedLines.map((l) => (l.isMe === null ? 'Intervenant' : l.isMe ? 'Moi' : 'Autre') + ': ' + l.text).join('\n');
+    const prompt = 'Voici une transcription automatique de réunion, avec probablement des fautes de frappe, ' +
+      'de la ponctuation manquante ou des mots mal transcrits. Corrige-la en gardant le sens et le format ' +
+      '"Intervenant: texte" ligne par ligne, sans rien ajouter ni résumer :\n\n' + fullText;
+    autoCorrectBtn.disabled = true;
+    autoCorrectBtn.textContent = 'Correction en cours...';
+    try {
+      let answer = null;
+      if (groqKey) answer = await askGroq(groqKey, prompt);
+      if (!answer && geminiKey) answer = await askGemini(geminiKey, prompt);
+      correctedTextEl.value = answer || 'Pas de clé Groq/Gemini renseignée.';
+      correctedTextEl.classList.remove('hidden');
+    } catch (e) {
+      correctedTextEl.value = 'Erreur : ' + e.message;
+      correctedTextEl.classList.remove('hidden');
+    }
+    autoCorrectBtn.disabled = false;
+    autoCorrectBtn.textContent = 'Corriger automatiquement (IA)';
+  });
 
   genSummaryBtn.addEventListener('click', async () => {
     const groqKey = groqKeyEl.value.trim();
     const geminiKey = geminiKeyEl.value.trim();
-    const fullText = finalizedLines.map((l) => (l.isMe ? 'Moi' : 'Autre') + ': ' + l.text).join('\n');
-    const prompt = 'Résume cette réunion en 4-6 phrases maximum, clair et factuel :\n\n' + fullText;
+    const source = correctedTextEl.value.trim() ||
+      finalizedLines.map((l) => (l.isMe ? 'Moi' : 'Autre') + ': ' + l.text).join('\n');
+    const prompt = 'Résume cette réunion en 4-6 phrases maximum, clair et factuel :\n\n' + source;
     genSummaryBtn.disabled = true;
     genSummaryBtn.textContent = 'Génération...';
     try {
@@ -870,19 +803,20 @@
       type: meetingType,
       topic: topicInput.value.trim() || '(sans titre)',
       lines: finalizedLines.slice(),
+      correctedText: correctedTextEl.value.trim(),
       summary: summaryTextEl.value,
       actions: actions.slice(),
       corrected: true,
     };
     saveMeetingToHistory(entry);
 
-    // reset for next meeting
     finalizedLines = [];
     recentText = '';
-    currentSpeakerIsMe = null;
+    recordedChunks = [];
     transcriptEl.innerHTML = '';
     suggestionsEl.innerHTML = '<div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div>';
     finalizeView.classList.add('hidden');
+    showStep(1);
     setupView.classList.remove('hidden');
     setStatus('Réunion enregistrée. Prêt pour la suivante.', 'ok');
   });
@@ -917,7 +851,8 @@
       detail.innerHTML =
         '<div class="hint"><b>Résumé</b></div><div style="margin-bottom:8px; white-space:pre-wrap;">' + escapeHtml(m.summary || '(aucun)') + '</div>' +
         '<div class="hint"><b>Actions</b></div><div style="margin-bottom:8px;">' + (m.actions.length ? m.actions.map((a) => '- [' + (a.done ? 'x' : ' ') + '] ' + escapeHtml(a.text)).join('<br>') : '(aucune)') + '</div>' +
-        '<div class="hint"><b>Transcription</b></div><div style="white-space:pre-wrap;">' + m.lines.map((l) => escapeHtml((l.isMe ? 'Moi' : 'Autre') + ': ' + l.text)).join('<br>') + '</div>';
+        (m.correctedText ? '<div class="hint"><b>Transcription corrigée</b></div><div style="margin-bottom:8px; white-space:pre-wrap;">' + escapeHtml(m.correctedText) + '</div>' : '') +
+        '<div class="hint"><b>Transcription brute</b></div><div style="white-space:pre-wrap;">' + m.lines.map((l) => escapeHtml((l.isMe === null ? 'Intervenant' : l.isMe ? 'Moi' : 'Autre') + ': ' + l.text)).join('<br>') + '</div>';
       item.addEventListener('click', () => detail.classList.toggle('hidden'));
       item.appendChild(detail);
       historyListEl.appendChild(item);
@@ -925,6 +860,7 @@
   }
 
   loadConfig();
+  showStep(1);
 })();
 </script>
 </body>
