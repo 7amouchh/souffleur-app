@@ -246,8 +246,16 @@
       <div class="panel">
         <div class="controls">
           <button id="stopBtn" class="secondary">Terminer la réunion</button>
+          <button id="pushToTalkBtn" class="secondary small">🎙️ Je parle (verrouiller ma voix)</button>
         </div>
         <div class="status" id="liveStatus"></div>
+        <div class="status warn hidden" id="calibBar" style="margin-top:10px;">
+          <span id="calibText"></span>
+          <div class="controls" style="margin-top:6px;">
+            <button id="calibYesBtn" class="small">Oui, c'est moi</button>
+            <button id="calibNoBtn" class="secondary small">Non, pas moi</button>
+          </div>
+        </div>
       </div>
       <div class="live-grid">
         <div class="panel">
@@ -325,6 +333,11 @@
   const cardStandard = $('cardStandard');
   const startBtn = $('startBtn');
   const stopBtn = $('stopBtn');
+  const pushToTalkBtn = $('pushToTalkBtn');
+  const calibBar = $('calibBar');
+  const calibTextEl = $('calibText');
+  const calibYesBtn = $('calibYesBtn');
+  const calibNoBtn = $('calibNoBtn');
   const finishBtn = $('finishBtn');
   const statusEl = $('status');
   const liveStatusEl = $('liveStatus');
@@ -492,19 +505,18 @@
   }
 
   // ---------------- Capture state ----------------
-  // 2 connexions Deepgram indépendantes (une par source) plutôt qu'un seul
-  // flux "multichannel" : on avait un flux mixé en stéréo (système =
-  // canal 0, micro = canal 1) mais le Moi/Autre restait faux pour
-  // certains utilisateurs — l'encodage webm/opus du flux mixé ne garantit
-  // pas que Deepgram reçoive les 2 canaux correctement séparés. Avec 2
-  // connexions séparées (chacune 100% mono, une seule source), il n'y a
-  // plus aucune ambiguïté possible sur qui a dit quoi.
+  // Même méthode que l'app mobile : UN seul flux audio (mixage micro + son
+  // système, comme le micro du téléphone capte tout le monde dans la
+  // pièce), envoyé à Deepgram avec la diarisation native (diarize=true,
+  // un "speaker" par mot). On ne devine donc jamais "Moi" à partir d'un
+  // canal ou d'une empreinte vocale maison : on calibre comme sur mobile
+  // — la première voix entendue est proposée comme étant la tienne, à
+  // confirmer (bandeau Oui/Non), avec un bouton "Je parle" (push-to-talk)
+  // pour forcer/corriger à tout moment, et un débit de parole (mots/s)
+  // mémorisé pour mieux redétecter ta voix après une coupure réseau.
   let mediaStream = null;
-  let fullRecorder = null; // enregistrement mixé, pour le téléchargement seulement
-  let micRecorder = null;
-  let sysRecorder = null;
-  let wsMic = null;
-  let wsSys = null;
+  let mediaRecorder = null;
+  let ws = null;
   let audioCtx = null;
   let micStream = null;
   let displayStream = null;
@@ -518,6 +530,67 @@
   let audioBlobUrl = null;
   let correctionOk = false;
 
+  // ---- Calibration Moi/Autre façon mobile (diarisation Deepgram) ----
+  let calibrating = true;
+  let calibrationPending = false;
+  let meSpeakerId = null;
+  let rejectedSpeakers = new Set();
+  let meWordsPerSec = null;
+  let pushToTalkUntil = 0;
+  let pendingCalibSpeaker = null;
+
+  function isMeSpeaker(speaker) { return meSpeakerId !== null && speaker === meSpeakerId; }
+
+  function dominantSpeaker(words) {
+    if (!words.length) return null;
+    const counts = {};
+    words.forEach((w) => { const sp = w.speaker ?? 0; counts[sp] = (counts[sp] || 0) + 1; });
+    let best = null, bestCount = -1;
+    Object.keys(counts).forEach((k) => { if (counts[k] > bestCount) { bestCount = counts[k]; best = Number(k); } });
+    return best;
+  }
+
+  function chunkPace(words) {
+    if (words.length < 3) return null;
+    const start = words[0].start, end = words[words.length - 1].end;
+    if (typeof start !== 'number' || typeof end !== 'number') return null;
+    const dur = end - start;
+    if (dur < 0.5) return null;
+    return words.length / dur;
+  }
+
+  function setMe(speaker) {
+    meSpeakerId = speaker;
+    calibrating = false;
+    calibrationPending = false;
+    calibBar.classList.add('hidden');
+  }
+
+  function showCalibBar(speaker) {
+    pendingCalibSpeaker = speaker;
+    calibrationPending = true;
+    calibTextEl.textContent = 'La première voix captée va être retenue comme la tienne : le Souffleur ignorera cette voix et répondra aux questions des autres. Est-ce bien toi qui viens de parler ?';
+    calibBar.classList.remove('hidden');
+  }
+
+  calibYesBtn.addEventListener('click', () => {
+    if (pendingCalibSpeaker === null) return;
+    setMe(pendingCalibSpeaker);
+    pendingCalibSpeaker = null;
+  });
+  calibNoBtn.addEventListener('click', () => {
+    if (pendingCalibSpeaker === null) return;
+    rejectedSpeakers.add(pendingCalibSpeaker);
+    pendingCalibSpeaker = null;
+    calibrationPending = false;
+    calibBar.classList.add('hidden');
+  });
+  pushToTalkBtn.addEventListener('click', () => {
+    pushToTalkUntil = Date.now() + 6000;
+    pushToTalkBtn.textContent = '🎙️ Verrouillé (6 s)...';
+    setTimeout(() => { pushToTalkBtn.textContent = '🎙️ Je parle (verrouiller ma voix)'; }, 6000);
+  });
+
   startBtn.addEventListener('click', startMeeting);
   stopBtn.addEventListener('click', endMeeting);
 
@@ -527,6 +600,14 @@
       setStatus('Renseigne au moins la clé Deepgram avant de démarrer.', 'err');
       return;
     }
+    calibrating = true;
+    calibrationPending = false;
+    meSpeakerId = null;
+    rejectedSpeakers = new Set();
+    meWordsPerSec = null;
+    pushToTalkUntil = 0;
+    pendingCalibSpeaker = null;
+    calibBar.classList.add('hidden');
     try {
       const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
       displayStream = display;
@@ -537,90 +618,106 @@
         return;
       }
       display.getVideoTracks().forEach((t) => t.stop());
-      const sysStream = new MediaStream(audioTracks);
+
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const destination = audioCtx.createMediaStreamDestination();
+      audioCtx.createMediaStreamSource(new MediaStream(audioTracks)).connect(destination);
 
       try {
         micStream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
+        audioCtx.createMediaStreamSource(micStream).connect(destination);
         micConnected = true;
       } catch (e) {
         setStatus('Micro non disponible (' + e.message + '), seul le son système sera transcrit.', 'warn');
         micStream = null;
         micConnected = false;
       }
-
-      // Flux mixé uniquement pour le fichier audio téléchargeable en fin de
-      // réunion — jamais envoyé à Deepgram (voir note plus haut sur les 2
-      // connexions séparées).
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const destination = audioCtx.createMediaStreamDestination();
-      audioCtx.createMediaStreamSource(sysStream).connect(destination);
-      if (micConnected) audioCtx.createMediaStreamSource(micStream).connect(destination);
       mediaStream = destination.stream;
 
-      const dgParams = 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true';
+      // diarize=true : comme sur mobile, Deepgram distingue les locuteurs
+      // par timbre/voix sur CE flux unique (mixé), pas par canal.
+      const dgParams = 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true&diarize=true';
+      ws = new WebSocket('wss://api.deepgram.com/v1/listen?' + dgParams, ['token', dgKey]);
+      ws.binaryType = 'arraybuffer';
+
       recordedChunks = [];
-      let revealedLive = false;
-      function revealLiveOnce() {
-        if (revealedLive) return;
-        revealedLive = true;
+      ws.onopen = () => {
         setupView.classList.add('hidden');
         liveView.classList.remove('hidden');
-        setStatus('Connecté à Deepgram. Transcription en cours...', 'ok');
+        setStatus('Connecté à Deepgram. Dis quelques mots pour que je reconnaisse ta voix.', 'ok');
         const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
         const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-        fullRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
-        fullRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
-        fullRecorder.start(250);
-      }
-
-      function startSourceRecorder(stream, socket) {
-        const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
-        const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-        const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-        rec.ondataavailable = async (e) => {
-          if (e.data && e.data.size > 0 && socket.readyState === WebSocket.OPEN) {
-            socket.send(await e.data.arrayBuffer());
+        mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+        mediaRecorder.ondataavailable = async (e) => {
+          if (e.data && e.data.size > 0) {
+            recordedChunks.push(e.data);
+            if (ws.readyState === WebSocket.OPEN) ws.send(await e.data.arrayBuffer());
           }
         };
-        rec.start(250);
-        return rec;
-      }
-
-      function handleWsMessage(evt, isMeSource) {
-        try {
-          const msg = JSON.parse(evt.data);
-          const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
-          if (!alt) return;
-          const text = alt.transcript || '';
-          if (!text) return;
-          handleTranscript(text, !!msg.is_final, alt.confidence, micConnected ? isMeSource : null);
-        } catch (e) { /* ignore non-JSON frames */ }
-      }
-
-      wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + dgParams, ['token', dgKey]);
-      wsSys.binaryType = 'arraybuffer';
-      wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); };
-      wsSys.onmessage = (evt) => handleWsMessage(evt, false);
-      wsSys.onerror = () => setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err');
-      wsSys.onclose = () => {
-        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
+        mediaRecorder.start(250);
       };
 
-      if (micConnected) {
-        wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + dgParams, ['token', dgKey]);
-        wsMic.binaryType = 'arraybuffer';
-        wsMic.onopen = () => {
-          revealLiveOnce();
-          micRecorder = startSourceRecorder(new MediaStream(micStream.getAudioTracks()), wsMic);
-        };
-        wsMic.onmessage = (evt) => handleWsMessage(evt, true);
-        wsMic.onerror = () => setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err');
-        wsMic.onclose = () => {
-          if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (micro) fermée.', 'warn');
-        };
-      }
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg.type && msg.type !== 'Results') return;
+          const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
+          if (!alt) return;
+          const words = Array.isArray(alt.words) ? alt.words : [];
+          const text = alt.transcript || '';
+          const isFinal = !!msg.is_final;
+
+          if (!isFinal) {
+            if (text) handleTranscript(text, false, alt.confidence, words.length ? isMeSpeaker(words[0].speaker ?? 0) : null);
+            return;
+          }
+          if (!text) return;
+
+          // Bouton "Je parle" actif : on force "Moi", comme sur mobile.
+          const pushToTalkActive = pushToTalkUntil && Date.now() < pushToTalkUntil;
+          let forcedMe = null;
+          if (pushToTalkActive && words.length) {
+            if (meSpeakerId === null) {
+              setMe(dominantSpeaker(words));
+            }
+            forcedMe = true;
+          }
+
+          // Calibration façon mobile : première voix entendue = proposée
+          // comme "Moi", sauf si on l'a déjà rejetée ; confirmation sauf si
+          // le débit de parole mémorisé correspond déjà (reconnexion).
+          if (forcedMe === null && calibrating && !calibrationPending && words.length) {
+            const dom = dominantSpeaker(words);
+            if (dom !== null && !rejectedSpeakers.has(dom)) {
+              const pace = chunkPace(words);
+              const fp = meWordsPerSec;
+              const paceMatches = fp != null && pace != null && Math.abs(pace - fp) / fp < 0.35;
+              if (paceMatches) {
+                setMe(dom);
+                setStatus('Voix reconnue automatiquement (même débit qu\'avant).', 'ok');
+              } else {
+                showCalibBar(dom);
+              }
+            }
+          }
+
+          const isMe = forcedMe !== null ? true : (meSpeakerId !== null ? isMeSpeaker(dominantSpeaker(words)) : null);
+
+          if (isMe === true) {
+            const pace = chunkPace(words);
+            if (pace != null) meWordsPerSec = meWordsPerSec == null ? pace : (meWordsPerSec * 0.7 + pace * 0.3);
+          }
+
+          handleTranscript(text, true, alt.confidence, isMe);
+        } catch (e) { /* ignore non-JSON frames */ }
+      };
+
+      ws.onerror = () => setStatus('Erreur de connexion Deepgram (vérifie la clé API).', 'err');
+      ws.onclose = () => {
+        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram fermée.', 'warn');
+      };
 
       display.getTracks().forEach((t) => t.addEventListener('ended', endMeeting));
     } catch (e) {
@@ -760,17 +857,18 @@
   }
 
   function endMeeting() {
-    try { fullRecorder && fullRecorder.state !== 'inactive' && fullRecorder.stop(); } catch (e) {}
-    try { micRecorder && micRecorder.state !== 'inactive' && micRecorder.stop(); } catch (e) {}
-    try { sysRecorder && sysRecorder.state !== 'inactive' && sysRecorder.stop(); } catch (e) {}
+    try { mediaRecorder && mediaRecorder.state !== 'inactive' && mediaRecorder.stop(); } catch (e) {}
     try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { displayStream && displayStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { micStream && micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { audioCtx && audioCtx.state !== 'closed' && audioCtx.close(); } catch (e) {}
     displayStream = null; micStream = null; audioCtx = null;
-    try { wsSys && wsSys.readyState === WebSocket.OPEN && wsSys.close(); } catch (e) {}
-    try { wsMic && wsMic.readyState === WebSocket.OPEN && wsMic.close(); } catch (e) {}
+    try { ws && ws.readyState === WebSocket.OPEN && ws.close(); } catch (e) {}
     micConnected = false;
+    calibrating = true;
+    calibrationPending = false;
+    pendingCalibSpeaker = null;
+    calibBar.classList.add('hidden');
     ['me', 'other'].forEach((k) => { if (interimDivs[k]) { interimDivs[k].remove(); interimDivs[k] = null; } });
 
     liveView.classList.add('hidden');
