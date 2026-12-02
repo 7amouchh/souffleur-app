@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<title>Souffleur Web</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --border: #2a2f3a;
+    --text: #e6e8ec;
+    --muted: #8b92a3;
+    --accent: #4f8cff;
+    --warn: #e8a33d;
+    --ok: #3dd68c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 24px 16px 80px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .panel h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  input[type=text], input[type=password], textarea {
+    width: 100%;
+    background: #0f1115;
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+  textarea { min-height: 70px; resize: vertical; font-family: inherit; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 220px; }
+  button {
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .status { font-size: 13px; margin-top: 10px; }
+  .status.ok { color: var(--ok); }
+  .status.warn { color: var(--warn); }
+  .status.err { color: #ff6b6b; }
+  #transcript {
+    height: 260px;
+    overflow-y: auto;
+    font-size: 14px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+  }
+  #transcript .interim { color: var(--muted); font-style: italic; }
+  #suggestions .item {
+    background: #11261c;
+    border: 1px solid #1e3d2d;
+    border-left: 3px solid var(--ok);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    font-size: 14px;
+  }
+  #suggestions .q { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  .controls { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--border); color: var(--muted); margin-left: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Souffleur Web <span class="badge">v1 – transcription + suggestions</span></h1>
+  <div class="sub">Capture l'audio système de ce PC (via le partage d'écran de Chrome) et transcrit en direct. Fonctionne entièrement dans le navigateur, rien à installer.</div>
+
+  <div class="panel" id="configPanel">
+    <h2>Configuration</h2>
+    <div class="row">
+      <div>
+        <label>Clé API Deepgram</label>
+        <input type="password" id="deepgramKey" placeholder="dg_..." />
+      </div>
+      <div>
+        <label>Clé API Groq</label>
+        <input type="password" id="groqKey" placeholder="gsk_..." />
+      </div>
+      <div>
+        <label>Clé API Gemini (optionnel, secours)</label>
+        <input type="password" id="geminiKey" placeholder="AIza..." />
+      </div>
+    </div>
+    <label>Notes de préparation / contexte de la réunion (optionnel)</label>
+    <textarea id="context" placeholder="Colle ici ce que tu as préparé pour cette réunion : sujets, chiffres clés, points d'attention..."></textarea>
+    <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement.</div>
+  </div>
+
+  <div class="panel">
+    <h2>Capture</h2>
+    <div class="controls">
+      <button id="startBtn">Démarrer la capture</button>
+      <button id="stopBtn" class="secondary" disabled>Arrêter</button>
+    </div>
+    <div class="status" id="status">Prêt. Clique sur "Démarrer la capture", puis choisis "Tout l'écran" et coche "Partager l'audio système" dans la fenêtre Chrome.</div>
+  </div>
+
+  <div class="panel">
+    <h2>Transcription en direct</h2>
+    <div id="transcript"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Suggestions</h2>
+    <div id="suggestions"><div class="hint">Les questions détectées dans la transcription (phrases finissant par "?") déclenchent une suggestion automatique ici.</div></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const deepgramKeyEl = $('deepgramKey');
+  const groqKeyEl = $('groqKey');
+  const geminiKeyEl = $('geminiKey');
+  const contextEl = $('context');
+  const startBtn = $('startBtn');
+  const stopBtn = $('stopBtn');
+  const statusEl = $('status');
+  const transcriptEl = $('transcript');
+  const suggestionsEl = $('suggestions');
+
+  // --- Persist config locally (best-effort; artifact storage can be flaky) ---
+  function loadConfig() {
+    try {
+      const raw = localStorage.getItem('souffleur_web_config');
+      if (!raw) return;
+      const cfg = JSON.parse(raw);
+      deepgramKeyEl.value = cfg.deepgram || '';
+      groqKeyEl.value = cfg.groq || '';
+      geminiKeyEl.value = cfg.gemini || '';
+      contextEl.value = cfg.context || '';
+    } catch (e) { /* ignore */ }
+  }
+  function saveConfig() {
+    try {
+      localStorage.setItem('souffleur_web_config', JSON.stringify({
+        deepgram: deepgramKeyEl.value,
+        groq: groqKeyEl.value,
+        gemini: geminiKeyEl.value,
+        context: contextEl.value,
+      }));
+    } catch (e) { /* ignore */ }
+  }
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl].forEach((el) => {
+    el.addEventListener('change', saveConfig);
+  });
+  loadConfig();
+
+  function setStatus(msg, kind) {
+    statusEl.textContent = msg;
+    statusEl.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  let mediaStream = null;
+  let mediaRecorder = null;
+  let ws = null;
+  let interimDiv = null;
+  let recentText = '';
+  let lastSuggestionAt = 0;
+
+  async function startCapture() {
+    const dgKey = deepgramKeyEl.value.trim();
+    if (!dgKey) {
+      setStatus('Renseigne au moins la clé Deepgram avant de démarrer.', 'err');
+      return;
+    }
+    try {
+      // getDisplayMedia requires video:true in Chrome for the "share system audio" checkbox to appear.
+      const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const audioTracks = display.getAudioTracks();
+      if (audioTracks.length === 0) {
+        display.getTracks().forEach((t) => t.stop());
+        setStatus('Aucun son partagé. Relance et coche bien "Partager l\'audio système" (choisis "Tout l\'écran").', 'err');
+        return;
+      }
+      // Drop the video track, we only need audio.
+      display.getVideoTracks().forEach((t) => t.stop());
+      mediaStream = new MediaStream(audioTracks);
+
+      ws = new WebSocket(
+        'wss://api.deepgram.com/v1/listen?model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true',
+        ['token', dgKey]
+      );
+      ws.binaryType = 'arraybuffer';
+
+      ws.onopen = () => {
+        setStatus('Connecté à Deepgram. Transcription en cours...', 'ok');
+        const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
+        const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+        mediaRecorder.ondataavailable = async (e) => {
+          if (e.data && e.data.size > 0 && ws.readyState === WebSocket.OPEN) {
+            ws.send(await e.data.arrayBuffer());
+          }
+        };
+        mediaRecorder.start(250);
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+      };
+
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
+          if (!alt) return;
+          const text = alt.transcript || '';
+          if (!text) return;
+          handleTranscript(text, !!msg.is_final);
+        } catch (e) { /* ignore non-JSON frames */ }
+      };
+
+      ws.onerror = () => setStatus('Erreur de connexion Deepgram (vérifie la clé API).', 'err');
+      ws.onclose = () => {
+        if (!stopBtn.disabled) setStatus('Connexion Deepgram fermée.', 'warn');
+      };
+
+      display.getTracks().forEach((t) => {
+        t.addEventListener('ended', stopCapture);
+      });
+    } catch (e) {
+      setStatus('Capture annulée ou refusée : ' + e.message, 'err');
+    }
+  }
+
+  function handleTranscript(text, isFinal) {
+    if (!isFinal) {
+      if (!interimDiv) {
+        interimDiv = document.createElement('div');
+        interimDiv.className = 'interim';
+        transcriptEl.appendChild(interimDiv);
+      }
+      interimDiv.textContent = text;
+      transcriptEl.scrollTop = transcriptEl.scrollHeight;
+      return;
+    }
+    if (interimDiv) { interimDiv.remove(); interimDiv = null; }
+    const line = document.createElement('div');
+    line.textContent = text;
+    transcriptEl.appendChild(line);
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+
+    recentText = (recentText + ' ' + text).slice(-1200);
+    if (/\?\s*$/.test(text.trim())) {
+      maybeSuggest(text.trim());
+    }
+  }
+
+  async function maybeSuggest(question) {
+    const now = Date.now();
+    if (now - lastSuggestionAt < 8000) return; // cooldown 8s
+    lastSuggestionAt = now;
+
+    const card = document.createElement('div');
+    card.className = 'item';
+    card.innerHTML = '<div class="q">Question détectée : "' + escapeHtml(question) + '"</div><div class="a">Génération en cours...</div>';
+    suggestionsEl.prepend(card);
+    const answerEl = card.querySelector('.a');
+
+    const context = contextEl.value.trim();
+    const groqKey = groqKeyEl.value.trim();
+    const geminiKey = geminiKeyEl.value.trim();
+
+    try {
+      let answer = null;
+      if (groqKey) {
+        answer = await askGroq(groqKey, context, recentText, question);
+      }
+      if (!answer && geminiKey) {
+        answer = await askGemini(geminiKey, context, recentText, question);
+      }
+      answerEl.textContent = answer || 'Aucune suggestion (renseigne une clé Groq ou Gemini).';
+    } catch (e) {
+      answerEl.textContent = 'Erreur lors de la génération : ' + e.message;
+    }
+  }
+
+  function buildPrompt(context, recent, question) {
+    return 'Tu es un assistant discret qui souffle une réponse courte et directe à donner en réunion.\n' +
+      (context ? ('Notes de préparation de l\'utilisateur :\n' + context + '\n\n') : '') +
+      'Extrait récent de la discussion :\n' + recent + '\n\n' +
+      'Question posée : ' + question + '\n\n' +
+      'Donne une réponse courte (2-4 phrases max), concrète, que l\'utilisateur peut dire telle quelle.';
+  }
+
+  async function askGroq(key, context, recent, question) {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + key,
+      },
+      body: JSON.stringify({
+        model: 'llama-3.3-70b-versatile',
+        messages: [{ role: 'user', content: buildPrompt(context, recent, question) }],
+        temperature: 0.4,
+        max_tokens: 220,
+      }),
+    });
+    if (!res.ok) throw new Error('Groq HTTP ' + res.status);
+    const data = await res.json();
+    return data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  }
+
+  async function askGemini(key, context, recent, question) {
+    const res = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=' + encodeURIComponent(key),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: buildPrompt(context, recent, question) }] }],
+        }),
+      }
+    );
+    if (!res.ok) throw new Error('Gemini HTTP ' + res.status);
+    const data = await res.json();
+    const cand = data.candidates && data.candidates[0];
+    const parts = cand && cand.content && cand.content.parts;
+    return parts && parts.map((p) => p.text).join('');
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function stopCapture() {
+    try { mediaRecorder && mediaRecorder.state !== 'inactive' && mediaRecorder.stop(); } catch (e) {}
+    try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+    try { ws && ws.readyState === WebSocket.OPEN && ws.close(); } catch (e) {}
+    if (interimDiv) { interimDiv.remove(); interimDiv = null; }
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    setStatus('Capture arrêtée.', 'warn');
+  }
+
+  startBtn.addEventListener('click', startCapture);
+  stopBtn.addEventListener('click', stopCapture);
+})();
+</script>
+</body>
+</html>
