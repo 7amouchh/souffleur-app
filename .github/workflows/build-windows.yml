@@ -1,0 +1,33 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Installer Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Activer le support desktop Windows
+        run: flutter config --enable-windows-desktop
+
+      - name: Récupérer les dépendances
+        run: flutter pub get
+
+      - name: Compiler (release)
+        run: flutter build windows --release
+
+      - name: Publier le build en artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: souffleur-windows
+          path: build/windows/x64/runner/Release/
