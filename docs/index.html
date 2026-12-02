@@ -539,6 +539,45 @@
   let pushToTalkUntil = 0;
   let pendingCalibSpeaker = null;
 
+  // ---- Jauges de niveau micro / son système (anti-fuite acoustique) ----
+  let micAnalyser = null;
+  let sysAnalyser = null;
+  let micLevel = 0;
+  let sysLevel = 0;
+  let levelMeterTimer = null;
+
+  function rms(analyser) {
+    if (!analyser) return 0;
+    const buf = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    return Math.sqrt(sum / buf.length);
+  }
+
+  function startLevelMeter() {
+    stopLevelMeter();
+    levelMeterTimer = setInterval(() => {
+      micLevel = micLevel * 0.5 + rms(micAnalyser) * 0.5;
+      sysLevel = sysLevel * 0.5 + rms(sysAnalyser) * 0.5;
+    }, 120);
+  }
+  function stopLevelMeter() {
+    if (levelMeterTimer) { clearInterval(levelMeterTimer); levelMeterTimer = null; }
+    micLevel = 0; sysLevel = 0;
+  }
+
+  // Le son système qui "fuit" dans le micro (haut-parleurs non casque) est
+  // la cause la plus fréquente d'un "Autre" tagué "Moi" : si à l'instant où
+  // Deepgram finalise le segment, le son système est nettement plus fort
+  // que le micro, c'est très probablement quelqu'un d'autre qui parle,
+  // quoi qu'en dise la diarisation — on ne fait alors pas confiance au
+  // "Moi" calculé.
+  function looksLikeSystemLeakage() {
+    const SYS_FLOOR = 0.01;
+    return sysLevel > SYS_FLOOR && sysLevel > micLevel * 1.3;
+  }
+
   function isMeSpeaker(speaker) { return meSpeakerId !== null && speaker === meSpeakerId; }
 
   function dominantSpeaker(words) {
@@ -621,13 +660,31 @@
 
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const destination = audioCtx.createMediaStreamDestination();
-      audioCtx.createMediaStreamSource(new MediaStream(audioTracks)).connect(destination);
+      const sysSourceNode = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
+      sysSourceNode.connect(destination);
+      // Jauge de niveau du son système, pour détecter les cas où le micro
+      // capte (par fuite acoustique haut-parleurs → micro) la voix d'un
+      // autre participant : si à cet instant le son système est nettement
+      // plus fort que le micro, on sait que ce n'est pas toi qui parles,
+      // quoi qu'en dise la diarisation Deepgram (voir rattrapLeakage plus bas).
+      sysAnalyser = audioCtx.createAnalyser();
+      sysAnalyser.fftSize = 512;
+      sysSourceNode.connect(sysAnalyser);
 
       try {
         micStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          audio: {
+            echoCancellation: { ideal: true },
+            echoCancellationType: { ideal: 'system' },
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
         });
-        audioCtx.createMediaStreamSource(micStream).connect(destination);
+        const micSourceNode = audioCtx.createMediaStreamSource(micStream);
+        micSourceNode.connect(destination);
+        micAnalyser = audioCtx.createAnalyser();
+        micAnalyser.fftSize = 512;
+        micSourceNode.connect(micAnalyser);
         micConnected = true;
       } catch (e) {
         setStatus('Micro non disponible (' + e.message + '), seul le son système sera transcrit.', 'warn');
@@ -635,6 +692,7 @@
         micConnected = false;
       }
       mediaStream = destination.stream;
+      startLevelMeter();
 
       // diarize=true : comme sur mobile, Deepgram distingue les locuteurs
       // par timbre/voix sur CE flux unique (mixé), pas par canal.
@@ -703,7 +761,8 @@
             }
           }
 
-          const isMe = forcedMe !== null ? true : (meSpeakerId !== null ? isMeSpeaker(dominantSpeaker(words)) : null);
+          let isMe = forcedMe !== null ? true : (meSpeakerId !== null ? isMeSpeaker(dominantSpeaker(words)) : null);
+          if (isMe === true && forcedMe === null && looksLikeSystemLeakage()) isMe = false;
 
           if (isMe === true) {
             const pace = chunkPace(words);
@@ -838,7 +897,7 @@
 
   async function askGemini(key, prompt) {
     const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(key),
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(key),
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -863,6 +922,8 @@
     try { micStream && micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { audioCtx && audioCtx.state !== 'closed' && audioCtx.close(); } catch (e) {}
     displayStream = null; micStream = null; audioCtx = null;
+    micAnalyser = null; sysAnalyser = null;
+    stopLevelMeter();
     try { ws && ws.readyState === WebSocket.OPEN && ws.close(); } catch (e) {}
     micConnected = false;
     calibrating = true;
