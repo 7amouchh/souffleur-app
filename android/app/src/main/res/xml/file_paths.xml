@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Couvre le dossier interne de l'app où sont stockés les enregistrements.
+     ATTENTION : getApplicationDocumentsDirectory() de Flutter pointe vers
+     "app_flutter", qui est un dossier FRÈRE de getFilesDir() ("files"), pas un
+     sous-dossier — <files-path> seul ne le couvre donc PAS (c'est la cause de
+     l'erreur "Failed to find configured root"). On ajoute un <root-path> qui
+     couvre tout le stockage privé de l'app (racine "/"), ce qui englobe aussi
+     bien "files" que "app_flutter".
+-->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="internal_files" path="." />
+    <root-path name="app_root" path="." />
+</paths>

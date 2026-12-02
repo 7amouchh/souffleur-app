@@ -1,0 +1,11 @@
+.dart_tool/
+.packages
+build/
+*.iml
+.idea/
+android/.gradle/
+android/app/build/
+android/local.properties
+*.apk
+*.exe
+windows/flutter/ephemeral/
