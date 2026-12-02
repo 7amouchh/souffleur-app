@@ -246,16 +246,9 @@
       <div class="panel">
         <div class="controls">
           <button id="stopBtn" class="secondary">Terminer la réunion</button>
-          <button id="pushToTalkBtn" class="secondary small">🎙️ Je parle (verrouiller ma voix)</button>
         </div>
         <div class="status" id="liveStatus"></div>
-        <div class="status warn hidden" id="calibBar" style="margin-top:10px;">
-          <span id="calibText"></span>
-          <div class="controls" style="margin-top:6px;">
-            <button id="calibYesBtn" class="small">Oui, c'est moi</button>
-            <button id="calibNoBtn" class="secondary small">Non, pas moi</button>
-          </div>
-        </div>
+        <div class="hint">Clique sur le nom d'un intervenant (dans la transcription) pour le renommer.</div>
       </div>
       <div class="live-grid">
         <div class="panel">
@@ -333,11 +326,6 @@
   const cardStandard = $('cardStandard');
   const startBtn = $('startBtn');
   const stopBtn = $('stopBtn');
-  const pushToTalkBtn = $('pushToTalkBtn');
-  const calibBar = $('calibBar');
-  const calibTextEl = $('calibText');
-  const calibYesBtn = $('calibYesBtn');
-  const calibNoBtn = $('calibNoBtn');
   const finishBtn = $('finishBtn');
   const statusEl = $('status');
   const liveStatusEl = $('liveStatus');
@@ -505,130 +493,62 @@
   }
 
   // ---------------- Capture state ----------------
-  // Même méthode que l'app mobile : UN seul flux audio (mixage micro + son
-  // système, comme le micro du téléphone capte tout le monde dans la
-  // pièce), envoyé à Deepgram avec la diarisation native (diarize=true,
-  // un "speaker" par mot). On ne devine donc jamais "Moi" à partir d'un
-  // canal ou d'une empreinte vocale maison : on calibre comme sur mobile
-  // — la première voix entendue est proposée comme étant la tienne, à
-  // confirmer (bandeau Oui/Non), avec un bouton "Je parle" (push-to-talk)
-  // pour forcer/corriger à tout moment, et un débit de parole (mots/s)
-  // mémorisé pour mieux redétecter ta voix après une coupure réseau.
+  // Diarisation (mobile) et canaux mélangés ont tous les deux échoué pareil,
+  // même au casque (donc ce n'est pas une fuite acoustique micro<->
+  // haut-parleurs) : la détection automatique par IA (timbre, débit) n'est
+  // tout simplement pas fiable à 100%, qu'on la fasse ici ou côté Deepgram.
+  // Solution retenue : la SOURCE du son est une certitude matérielle, pas
+  // une estimation — tout ce qui vient du micro est TOI, tout ce qui vient
+  // du son système, ce sont les autres. 2 connexions Deepgram séparées,
+  // diarize=true seulement côté son système pour distinguer plusieurs
+  // intervenants entre eux (et pouvoir les renommer). Zéro IA pour "Moi" :
+  // zéro erreur possible sur ce point tant que le casque est utilisé — et
+  // comme aucune détection n'est fiable à 100% de toute façon, un clic sur
+  // le nom d'un intervenant permet de le renommer (ou de corriger), en
+  // direct comme après coup, exactement comme sur mobile.
   let mediaStream = null;
-  let mediaRecorder = null;
-  let ws = null;
+  let mediaRecorder = null; // flux mixé : seulement pour le fichier audio téléchargeable
+  let wsMic = null;
+  let wsSys = null;
+  let micRecorder = null;
+  let sysRecorder = null;
   let audioCtx = null;
   let micStream = null;
   let displayStream = null;
   let micConnected = false;
-  let interimDivs = { me: null, other: null };
+  let interimDivs = {}; // par speakerKey
   let recentText = '';
   let lastSuggestionAt = 0;
   let lastTriggerAt = 0;
-  let finalizedLines = []; // {text, isMe, confidence}
+  let finalizedLines = []; // {text, speakerKey, confidence}
   let recordedChunks = [];
   let audioBlobUrl = null;
   let correctionOk = false;
+  let speakerNames = {}; // speakerKey -> nom choisi par l'utilisateur
 
-  // ---- Calibration Moi/Autre façon mobile (diarisation Deepgram) ----
-  let calibrating = true;
-  let calibrationPending = false;
-  let meSpeakerId = null;
-  let rejectedSpeakers = new Set();
-  let meWordsPerSec = null;
-  let pushToTalkUntil = 0;
-  let pendingCalibSpeaker = null;
-
-  // ---- Jauges de niveau micro / son système (anti-fuite acoustique) ----
-  let micAnalyser = null;
-  let sysAnalyser = null;
-  let micLevel = 0;
-  let sysLevel = 0;
-  let levelMeterTimer = null;
-
-  function rms(analyser) {
-    if (!analyser) return 0;
-    const buf = new Float32Array(analyser.fftSize);
-    analyser.getFloatTimeDomainData(buf);
-    let sum = 0;
-    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-    return Math.sqrt(sum / buf.length);
+  function defaultLabel(speakerKey) {
+    if (speakerKey === 'me') return 'Moi';
+    const n = Number(speakerKey.split(':')[1] || 0);
+    return 'Intervenant ' + (n + 1);
   }
-
-  function startLevelMeter() {
-    stopLevelMeter();
-    levelMeterTimer = setInterval(() => {
-      micLevel = micLevel * 0.5 + rms(micAnalyser) * 0.5;
-      sysLevel = sysLevel * 0.5 + rms(sysAnalyser) * 0.5;
-    }, 120);
+  function labelFor(speakerKey, names) {
+    const map = names || speakerNames;
+    return (map && map[speakerKey]) || defaultLabel(speakerKey);
   }
-  function stopLevelMeter() {
-    if (levelMeterTimer) { clearInterval(levelMeterTimer); levelMeterTimer = null; }
-    micLevel = 0; sysLevel = 0;
+  // Renomme un intervenant partout où son nom apparaît déjà à l'écran
+  // (transcription en direct + relecture), sans attendre un nouveau message.
+  function renameSpeaker(speakerKey) {
+    if (speakerKey === 'me') return; // "Moi" est garanti par le micro, pas besoin de le renommer
+    const current = labelFor(speakerKey);
+    const next = window.prompt('Renommer cet intervenant :', current === defaultLabel(speakerKey) ? '' : current);
+    if (next === null) return;
+    const name = next.trim();
+    speakerNames[speakerKey] = name || undefined;
+    if (!name) delete speakerNames[speakerKey];
+    document.querySelectorAll('[data-spk-key="' + CSS.escape(speakerKey) + '"]').forEach((el) => {
+      el.textContent = labelFor(speakerKey);
+    });
   }
-
-  // Le son système qui "fuit" dans le micro (haut-parleurs non casque) est
-  // la cause la plus fréquente d'un "Autre" tagué "Moi" : si à l'instant où
-  // Deepgram finalise le segment, le son système est nettement plus fort
-  // que le micro, c'est très probablement quelqu'un d'autre qui parle,
-  // quoi qu'en dise la diarisation — on ne fait alors pas confiance au
-  // "Moi" calculé.
-  function looksLikeSystemLeakage() {
-    const SYS_FLOOR = 0.01;
-    return sysLevel > SYS_FLOOR && sysLevel > micLevel * 1.3;
-  }
-
-  function isMeSpeaker(speaker) { return meSpeakerId !== null && speaker === meSpeakerId; }
-
-  function dominantSpeaker(words) {
-    if (!words.length) return null;
-    const counts = {};
-    words.forEach((w) => { const sp = w.speaker ?? 0; counts[sp] = (counts[sp] || 0) + 1; });
-    let best = null, bestCount = -1;
-    Object.keys(counts).forEach((k) => { if (counts[k] > bestCount) { bestCount = counts[k]; best = Number(k); } });
-    return best;
-  }
-
-  function chunkPace(words) {
-    if (words.length < 3) return null;
-    const start = words[0].start, end = words[words.length - 1].end;
-    if (typeof start !== 'number' || typeof end !== 'number') return null;
-    const dur = end - start;
-    if (dur < 0.5) return null;
-    return words.length / dur;
-  }
-
-  function setMe(speaker) {
-    meSpeakerId = speaker;
-    calibrating = false;
-    calibrationPending = false;
-    calibBar.classList.add('hidden');
-  }
-
-  function showCalibBar(speaker) {
-    pendingCalibSpeaker = speaker;
-    calibrationPending = true;
-    calibTextEl.textContent = 'La première voix captée va être retenue comme la tienne : le Souffleur ignorera cette voix et répondra aux questions des autres. Est-ce bien toi qui viens de parler ?';
-    calibBar.classList.remove('hidden');
-  }
-
-  calibYesBtn.addEventListener('click', () => {
-    if (pendingCalibSpeaker === null) return;
-    setMe(pendingCalibSpeaker);
-    pendingCalibSpeaker = null;
-  });
-  calibNoBtn.addEventListener('click', () => {
-    if (pendingCalibSpeaker === null) return;
-    rejectedSpeakers.add(pendingCalibSpeaker);
-    pendingCalibSpeaker = null;
-    calibrationPending = false;
-    calibBar.classList.add('hidden');
-  });
-  pushToTalkBtn.addEventListener('click', () => {
-    pushToTalkUntil = Date.now() + 6000;
-    pushToTalkBtn.textContent = '🎙️ Verrouillé (6 s)...';
-    setTimeout(() => { pushToTalkBtn.textContent = '🎙️ Je parle (verrouiller ma voix)'; }, 6000);
-  });
 
   startBtn.addEventListener('click', startMeeting);
   stopBtn.addEventListener('click', endMeeting);
@@ -639,14 +559,7 @@
       setStatus('Renseigne au moins la clé Deepgram avant de démarrer.', 'err');
       return;
     }
-    calibrating = true;
-    calibrationPending = false;
-    meSpeakerId = null;
-    rejectedSpeakers = new Set();
-    meWordsPerSec = null;
-    pushToTalkUntil = 0;
-    pendingCalibSpeaker = null;
-    calibBar.classList.add('hidden');
+    speakerNames = {};
     try {
       const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
       displayStream = display;
@@ -657,19 +570,7 @@
         return;
       }
       display.getVideoTracks().forEach((t) => t.stop());
-
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const destination = audioCtx.createMediaStreamDestination();
-      const sysSourceNode = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
-      sysSourceNode.connect(destination);
-      // Jauge de niveau du son système, pour détecter les cas où le micro
-      // capte (par fuite acoustique haut-parleurs → micro) la voix d'un
-      // autre participant : si à cet instant le son système est nettement
-      // plus fort que le micro, on sait que ce n'est pas toi qui parles,
-      // quoi qu'en dise la diarisation Deepgram (voir rattrapLeakage plus bas).
-      sysAnalyser = audioCtx.createAnalyser();
-      sysAnalyser.fftSize = 512;
-      sysSourceNode.connect(sysAnalyser);
+      const sysStream = new MediaStream(audioTracks);
 
       try {
         micStream = await navigator.mediaDevices.getUserMedia({
@@ -680,103 +581,105 @@
             autoGainControl: true,
           },
         });
-        const micSourceNode = audioCtx.createMediaStreamSource(micStream);
-        micSourceNode.connect(destination);
-        micAnalyser = audioCtx.createAnalyser();
-        micAnalyser.fftSize = 512;
-        micSourceNode.connect(micAnalyser);
         micConnected = true;
       } catch (e) {
         setStatus('Micro non disponible (' + e.message + '), seul le son système sera transcrit.', 'warn');
         micStream = null;
         micConnected = false;
       }
-      mediaStream = destination.stream;
-      startLevelMeter();
 
-      // diarize=true : comme sur mobile, Deepgram distingue les locuteurs
-      // par timbre/voix sur CE flux unique (mixé), pas par canal.
-      const dgParams = 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true&diarize=true';
-      ws = new WebSocket('wss://api.deepgram.com/v1/listen?' + dgParams, ['token', dgKey]);
-      ws.binaryType = 'arraybuffer';
+      // Flux mixé, uniquement pour le fichier audio téléchargeable en fin de
+      // réunion — jamais envoyé à Deepgram.
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const destination = audioCtx.createMediaStreamDestination();
+      audioCtx.createMediaStreamSource(sysStream).connect(destination);
+      if (micConnected) audioCtx.createMediaStreamSource(micStream).connect(destination);
+      mediaStream = destination.stream;
 
       recordedChunks = [];
-      ws.onopen = () => {
+      let revealedLive = false;
+      function revealLiveOnce() {
+        if (revealedLive) return;
+        revealedLive = true;
         setupView.classList.add('hidden');
         liveView.classList.remove('hidden');
-        setStatus('Connecté à Deepgram. Dis quelques mots pour que je reconnaisse ta voix.', 'ok');
+        setStatus('Connecté à Deepgram. Transcription en cours...', 'ok');
         const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
         const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
         mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
-        mediaRecorder.ondataavailable = async (e) => {
-          if (e.data && e.data.size > 0) {
-            recordedChunks.push(e.data);
-            if (ws.readyState === WebSocket.OPEN) ws.send(await e.data.arrayBuffer());
+        mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
+        mediaRecorder.start(250);
+      }
+
+      function startSourceRecorder(stream, socket) {
+        const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
+        const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        rec.ondataavailable = async (e) => {
+          if (e.data && e.data.size > 0 && socket.readyState === WebSocket.OPEN) {
+            socket.send(await e.data.arrayBuffer());
           }
         };
-        mediaRecorder.start(250);
-      };
+        rec.start(250);
+        return rec;
+      }
 
-      ws.onmessage = (evt) => {
+      function dominantSpeakerIndex(words) {
+        if (!words || !words.length) return 0;
+        const counts = {};
+        words.forEach((w) => { const sp = w.speaker ?? 0; counts[sp] = (counts[sp] || 0) + 1; });
+        let best = 0, bestCount = -1;
+        Object.keys(counts).forEach((k) => { if (counts[k] > bestCount) { bestCount = counts[k]; best = Number(k); } });
+        return best;
+      }
+
+      // Côté son système : diarize=true pour distinguer plusieurs
+      // intervenants distants entre eux (renommables). Côté micro : pas
+      // besoin, il n'y a toujours que toi.
+      const sysParams = 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true&diarize=true';
+      const micParams = 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true';
+
+      wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
+      wsSys.binaryType = 'arraybuffer';
+      wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); };
+      wsSys.onmessage = (evt) => {
         try {
           const msg = JSON.parse(evt.data);
-          if (msg.type && msg.type !== 'Results') return;
           const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
           if (!alt) return;
-          const words = Array.isArray(alt.words) ? alt.words : [];
           const text = alt.transcript || '';
-          const isFinal = !!msg.is_final;
-
-          if (!isFinal) {
-            if (text) handleTranscript(text, false, alt.confidence, words.length ? isMeSpeaker(words[0].speaker ?? 0) : null);
-            return;
-          }
           if (!text) return;
-
-          // Bouton "Je parle" actif : on force "Moi", comme sur mobile.
-          const pushToTalkActive = pushToTalkUntil && Date.now() < pushToTalkUntil;
-          let forcedMe = null;
-          if (pushToTalkActive && words.length) {
-            if (meSpeakerId === null) {
-              setMe(dominantSpeaker(words));
-            }
-            forcedMe = true;
-          }
-
-          // Calibration façon mobile : première voix entendue = proposée
-          // comme "Moi", sauf si on l'a déjà rejetée ; confirmation sauf si
-          // le débit de parole mémorisé correspond déjà (reconnexion).
-          if (forcedMe === null && calibrating && !calibrationPending && words.length) {
-            const dom = dominantSpeaker(words);
-            if (dom !== null && !rejectedSpeakers.has(dom)) {
-              const pace = chunkPace(words);
-              const fp = meWordsPerSec;
-              const paceMatches = fp != null && pace != null && Math.abs(pace - fp) / fp < 0.35;
-              if (paceMatches) {
-                setMe(dom);
-                setStatus('Voix reconnue automatiquement (même débit qu\'avant).', 'ok');
-              } else {
-                showCalibBar(dom);
-              }
-            }
-          }
-
-          let isMe = forcedMe !== null ? true : (meSpeakerId !== null ? isMeSpeaker(dominantSpeaker(words)) : null);
-          if (isMe === true && forcedMe === null && looksLikeSystemLeakage()) isMe = false;
-
-          if (isMe === true) {
-            const pace = chunkPace(words);
-            if (pace != null) meWordsPerSec = meWordsPerSec == null ? pace : (meWordsPerSec * 0.7 + pace * 0.3);
-          }
-
-          handleTranscript(text, true, alt.confidence, isMe);
+          const idx = dominantSpeakerIndex(alt.words);
+          handleTranscript(text, !!msg.is_final, alt.confidence, 'other:' + idx);
         } catch (e) { /* ignore non-JSON frames */ }
       };
-
-      ws.onerror = () => setStatus('Erreur de connexion Deepgram (vérifie la clé API).', 'err');
-      ws.onclose = () => {
-        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram fermée.', 'warn');
+      wsSys.onerror = () => setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err');
+      wsSys.onclose = () => {
+        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
       };
+
+      if (micConnected) {
+        wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + micParams, ['token', dgKey]);
+        wsMic.binaryType = 'arraybuffer';
+        wsMic.onopen = () => {
+          revealLiveOnce();
+          micRecorder = startSourceRecorder(new MediaStream(micStream.getAudioTracks()), wsMic);
+        };
+        wsMic.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
+            if (!alt) return;
+            const text = alt.transcript || '';
+            if (!text) return;
+            handleTranscript(text, !!msg.is_final, alt.confidence, 'me');
+          } catch (e) { /* ignore non-JSON frames */ }
+        };
+        wsMic.onerror = () => setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err');
+        wsMic.onclose = () => {
+          if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (micro) fermée.', 'warn');
+        };
+      }
 
       display.getTracks().forEach((t) => t.addEventListener('ended', endMeeting));
     } catch (e) {
@@ -784,30 +687,33 @@
     }
   }
 
-  function handleTranscript(text, isFinal, confidence, isMe) {
-    const bucket = isMe ? 'me' : 'other';
+  function handleTranscript(text, isFinal, confidence, speakerKey) {
     if (!isFinal) {
-      if (!interimDivs[bucket]) {
-        interimDivs[bucket] = document.createElement('div');
-        interimDivs[bucket].className = 'interim';
-        transcriptEl.appendChild(interimDivs[bucket]);
+      if (!interimDivs[speakerKey]) {
+        interimDivs[speakerKey] = document.createElement('div');
+        interimDivs[speakerKey].className = 'interim';
+        transcriptEl.appendChild(interimDivs[speakerKey]);
       }
-      interimDivs[bucket].textContent = (isMe === null ? '' : isMe ? 'Moi : ' : 'Autre : ') + text;
+      interimDivs[speakerKey].textContent = labelFor(speakerKey) + ' : ' + text;
       transcriptEl.scrollTop = transcriptEl.scrollHeight;
       return;
     }
-    if (interimDivs[bucket]) { interimDivs[bucket].remove(); interimDivs[bucket] = null; }
+    if (interimDivs[speakerKey]) { interimDivs[speakerKey].remove(); interimDivs[speakerKey] = null; }
 
     const conf = typeof confidence === 'number' ? confidence : 1;
-    finalizedLines.push({ text, isMe, confidence: conf });
+    finalizedLines.push({ text, speakerKey, confidence: conf });
 
     const line = document.createElement('div');
     line.className = 'tline' + (conf < 0.6 ? ' lowconf' : '');
     const spk = document.createElement('span');
-    spk.className = 'spk' + (isMe ? ' me' : '');
-    spk.textContent = (isMe === null ? 'Intervenant' : isMe ? 'Moi' : 'Autre') + ' : ';
+    spk.className = 'spk' + (speakerKey === 'me' ? ' me' : '');
+    spk.dataset.spkKey = speakerKey;
+    spk.title = speakerKey === 'me' ? '' : 'Cliquer pour renommer';
+    spk.style.cursor = speakerKey === 'me' ? 'default' : 'pointer';
+    spk.textContent = labelFor(speakerKey);
+    if (speakerKey !== 'me') spk.addEventListener('click', () => renameSpeaker(speakerKey));
     line.appendChild(spk);
-    line.appendChild(document.createTextNode(text));
+    line.appendChild(document.createTextNode(' : ' + text));
     transcriptEl.appendChild(line);
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
 
@@ -921,16 +827,14 @@
     try { displayStream && displayStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { micStream && micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { audioCtx && audioCtx.state !== 'closed' && audioCtx.close(); } catch (e) {}
+    try { micRecorder && micRecorder.state !== 'inactive' && micRecorder.stop(); } catch (e) {}
+    try { sysRecorder && sysRecorder.state !== 'inactive' && sysRecorder.stop(); } catch (e) {}
     displayStream = null; micStream = null; audioCtx = null;
-    micAnalyser = null; sysAnalyser = null;
-    stopLevelMeter();
-    try { ws && ws.readyState === WebSocket.OPEN && ws.close(); } catch (e) {}
+    try { wsSys && wsSys.readyState === WebSocket.OPEN && wsSys.close(); } catch (e) {}
+    try { wsMic && wsMic.readyState === WebSocket.OPEN && wsMic.close(); } catch (e) {}
     micConnected = false;
-    calibrating = true;
-    calibrationPending = false;
-    pendingCalibSpeaker = null;
-    calibBar.classList.add('hidden');
-    ['me', 'other'].forEach((k) => { if (interimDivs[k]) { interimDivs[k].remove(); interimDivs[k] = null; } });
+    Object.keys(interimDivs).forEach((k) => { if (interimDivs[k]) { interimDivs[k].remove(); } });
+    interimDivs = {};
 
     liveView.classList.add('hidden');
     openFinalize();
@@ -949,13 +853,23 @@
       const div = document.createElement('div');
       div.className = 'tline' + (line.confidence < 0.6 ? ' lowconf' : '');
       div.dataset.idx = idx;
-      div.contentEditable = 'true';
-      div.spellcheck = false;
-      const label = line.isMe === null ? 'Intervenant' : line.isMe ? 'Moi' : 'Autre';
-      div.textContent = label + ' : ' + line.text;
-      div.addEventListener('blur', () => {
-        finalizedLines[idx].text = div.textContent.replace(/^[^:]+:\s*/, '');
-      });
+      const spk = document.createElement('span');
+      spk.className = 'spk' + (line.speakerKey === 'me' ? ' me' : '');
+      spk.dataset.spkKey = line.speakerKey;
+      spk.textContent = labelFor(line.speakerKey);
+      if (line.speakerKey !== 'me') {
+        spk.style.cursor = 'pointer';
+        spk.title = 'Cliquer pour renommer';
+        spk.addEventListener('click', () => renameSpeaker(line.speakerKey));
+      }
+      div.appendChild(spk);
+      div.appendChild(document.createTextNode(' : '));
+      const textSpan = document.createElement('span');
+      textSpan.contentEditable = 'true';
+      textSpan.spellcheck = false;
+      textSpan.textContent = line.text;
+      textSpan.addEventListener('blur', () => { finalizedLines[idx].text = textSpan.textContent; });
+      div.appendChild(textSpan);
       finalizeTranscriptEl.appendChild(div);
     });
 
@@ -978,7 +892,7 @@
   autoCorrectBtn.addEventListener('click', async () => {
     const groqKey = groqKeyEl.value.trim();
     const geminiKey = geminiKeyEl.value.trim();
-    const fullText = finalizedLines.map((l) => (l.isMe === null ? 'Intervenant' : l.isMe ? 'Moi' : 'Autre') + ': ' + l.text).join('\n');
+    const fullText = finalizedLines.map((l) => labelFor(l.speakerKey) + ': ' + l.text).join('\n');
     const prompt = 'Voici une transcription automatique de réunion, avec probablement des fautes de frappe, ' +
       'de la ponctuation manquante ou des mots mal transcrits. Corrige-la en gardant le sens et le format ' +
       '"Intervenant: texte" ligne par ligne, sans rien ajouter ni résumer :\n\n' + fullText;
@@ -1009,7 +923,7 @@
     const groqKey = groqKeyEl.value.trim();
     const geminiKey = geminiKeyEl.value.trim();
     const source = (correctionOk && correctedTextEl.value.trim()) ||
-      finalizedLines.map((l) => (l.isMe === null ? 'Intervenant' : l.isMe ? 'Moi' : 'Autre') + ': ' + l.text).join('\n');
+      finalizedLines.map((l) => labelFor(l.speakerKey) + ': ' + l.text).join('\n');
     const prompt = 'Résume cette réunion en 4-6 phrases maximum, clair et factuel :\n\n' + source;
     genSummaryBtn.disabled = true;
     genSummaryBtn.textContent = 'Génération...';
@@ -1061,6 +975,7 @@
       type: meetingType,
       topic: topicInput.value.trim() || '(sans titre)',
       lines: finalizedLines.slice(),
+      speakerNames: Object.assign({}, speakerNames),
       correctedText: correctedTextEl.value.trim(),
       summary: summaryTextEl.value,
       actions: actions.slice(),
@@ -1110,7 +1025,7 @@
         '<div class="hint"><b>Résumé</b></div><div style="margin-bottom:8px; white-space:pre-wrap;">' + escapeHtml(m.summary || '(aucun)') + '</div>' +
         '<div class="hint"><b>Actions</b></div><div style="margin-bottom:8px;">' + (m.actions.length ? m.actions.map((a) => '- [' + (a.done ? 'x' : ' ') + '] ' + escapeHtml(a.text)).join('<br>') : '(aucune)') + '</div>' +
         (m.correctedText ? '<div class="hint"><b>Transcription corrigée</b></div><div style="margin-bottom:8px; white-space:pre-wrap;">' + escapeHtml(m.correctedText) + '</div>' : '') +
-        '<div class="hint"><b>Transcription brute</b></div><div style="white-space:pre-wrap;">' + m.lines.map((l) => escapeHtml((l.isMe === null ? 'Intervenant' : l.isMe ? 'Moi' : 'Autre') + ': ' + l.text)).join('<br>') + '</div>';
+        '<div class="hint"><b>Transcription brute</b></div><div style="white-space:pre-wrap;">' + m.lines.map((l) => escapeHtml(labelFor(l.speakerKey, m.speakerNames) + ': ' + l.text)).join('<br>') + '</div>';
       item.addEventListener('click', () => detail.classList.toggle('hidden'));
       item.appendChild(detail);
       historyListEl.appendChild(item);
