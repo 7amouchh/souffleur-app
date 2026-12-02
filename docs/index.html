@@ -178,6 +178,9 @@
   let mediaStream = null;
   let mediaRecorder = null;
   let ws = null;
+  let audioCtx = null;
+  let micStream = null;
+  let displayStream = null;
   let interimDiv = null;
   let recentText = '';
   let lastSuggestionAt = 0;
@@ -191,6 +194,7 @@
     try {
       // getDisplayMedia requires video:true in Chrome for the "share system audio" checkbox to appear.
       const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      displayStream = display;
       const audioTracks = display.getAudioTracks();
       if (audioTracks.length === 0) {
         display.getTracks().forEach((t) => t.stop());
@@ -199,7 +203,20 @@
       }
       // Drop the video track, we only need audio.
       display.getVideoTracks().forEach((t) => t.stop());
-      mediaStream = new MediaStream(audioTracks);
+
+      // Mix system audio (what you hear) with your own microphone (what you say),
+      // so both sides of the conversation get transcribed.
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const destination = audioCtx.createMediaStreamDestination();
+      audioCtx.createMediaStreamSource(new MediaStream(audioTracks)).connect(destination);
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioCtx.createMediaStreamSource(micStream).connect(destination);
+      } catch (e) {
+        setStatus('Micro non disponible (' + e.message + '), seul le son système sera transcrit.', 'warn');
+        micStream = null;
+      }
+      mediaStream = destination.stream;
 
       ws = new WebSocket(
         'wss://api.deepgram.com/v1/listen?model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true',
@@ -264,9 +281,19 @@
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
 
     recentText = (recentText + ' ' + text).slice(-1200);
-    if (/\?\s*$/.test(text.trim())) {
+    if (looksLikeQuestion(text.trim())) {
       maybeSuggest(text.trim());
     }
+  }
+
+  // Deepgram n'ajoute pas toujours "?" en mode multilingue : on détecte aussi
+  // les tournures interrogatives courantes en français et en anglais.
+  const QUESTION_STARTERS = /^(est[- ]ce que|qu['\s]?est[- ]ce que|qu['\s]?est[- ]ce qui|pourquoi|comment|quand|qui est[- ]ce|combien|où est|où se|peux[- ]tu|pouvez[- ]vous|penses[- ]tu|pensez[- ]vous|qu'en (penses|pensez)|is it|do you|does|did you|can you|could you|would you|will you|are you|what|why|how|when|who|where|which)\b/i;
+  function looksLikeQuestion(text) {
+    const t = text.trim();
+    if (!t) return false;
+    if (/\?\s*$/.test(t)) return true;
+    return QUESTION_STARTERS.test(t);
   }
 
   async function maybeSuggest(question) {
@@ -350,6 +377,10 @@
   function stopCapture() {
     try { mediaRecorder && mediaRecorder.state !== 'inactive' && mediaRecorder.stop(); } catch (e) {}
     try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+    try { displayStream && displayStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+    try { micStream && micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+    try { audioCtx && audioCtx.state !== 'closed' && audioCtx.close(); } catch (e) {}
+    displayStream = null; micStream = null; audioCtx = null;
     try { ws && ws.readyState === WebSocket.OPEN && ws.close(); } catch (e) {}
     if (interimDiv) { interimDiv.remove(); interimDiv = null; }
     startBtn.disabled = false;
