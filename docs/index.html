@@ -923,13 +923,9 @@
   // DAIJOUR_TOPICS), pour que le souffleur connaisse la suite du fil de
   // discussion et réponde en priorité à partir de ça, pas seulement à
   // partir du glossaire/base générale.
-  function getDaijourSubjectContext(topic) {
-    if (!topic) return '';
-    const hist = loadHistory().filter((m) => subjectMatchesTopic(m.topic, topic));
-    if (!hist.length) return '';
-    const budget = CTX_PART_BUDGET;
+  function historyToContextText(hist, budget) {
     let text = '';
-    for (const m of hist.slice(0, 3)) { // les 3 réunions les plus récentes sur ce sujet
+    for (const m of hist.slice(0, 3)) { // les 3 réunions les plus récentes
       const d = new Date(m.date).toLocaleDateString('fr-FR');
       const body = (m.summary && m.summary.trim())
         ? m.summary.trim()
@@ -942,16 +938,33 @@
     }
     return text.trim();
   }
+  // Pour une réunion "Daijour" : cherche d'abord l'historique sur
+  // EXACTEMENT cette discussion précise (le plus précis). Si rien n'existe
+  // encore pour cette discussion (ex. première fois), élargit à tout
+  // l'historique du sujet global auquel elle est rattachée — y compris les
+  // autres discussions de ce même sujet — plutôt que de repartir de zéro.
+  function getDaijourSubjectContext(topic, subject) {
+    if (!topic) return { text: '', broadened: false };
+    const hist = loadHistory().filter((m) => subjectMatchesTopic(m.topic, topic));
+    if (hist.length) return { text: historyToContextText(hist, CTX_PART_BUDGET), broadened: false };
+    if (!subject) return { text: '', broadened: false };
+    const relatedNames = daijourDiscussions.filter((d) => d.subject === subject).map((d) => d.name);
+    const broadHist = loadHistory().filter((m) =>
+      subjectMatchesTopic(m.topic, subject) || relatedNames.some((n) => subjectMatchesTopic(m.topic, n))
+    );
+    if (!broadHist.length) return { text: '', broadened: false };
+    return { text: historyToContextText(broadHist, CTX_PART_BUDGET), broadened: true };
+  }
 
   function fullAiContext() {
     const parts = [];
     if (meetingType === 'daijour' && topicInput.value.trim()) {
-      const subjectCtx = getDaijourSubjectContext(topicInput.value.trim());
+      const { text: subjectCtx, broadened } = getDaijourSubjectContext(topicInput.value.trim(), selectedDaijourSubject);
       if (subjectCtx) {
-        parts.push(
-          'Historique des réunions précédentes sur EXACTEMENT ce même sujet ("' + topicInput.value.trim() + '") — à utiliser EN PRIORITÉ pour être précis sur ce qui a déjà été dit/décidé :\n' +
-          capText(subjectCtx, CTX_PART_BUDGET)
-        );
+        const label = broadened
+          ? 'Pas d\'historique sur cette discussion précise ("' + topicInput.value.trim() + '") pour l\'instant — historique plus large du sujet global, à prendre avec un peu plus de recul :'
+          : 'Historique des réunions précédentes sur EXACTEMENT cette même discussion ("' + topicInput.value.trim() + '") — à utiliser EN PRIORITÉ pour être précis sur ce qui a déjà été dit/décidé :';
+        parts.push(label + '\n' + capText(subjectCtx, CTX_PART_BUDGET));
       }
     }
     const ctx = contextEl.value.trim();
