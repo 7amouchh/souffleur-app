@@ -859,6 +859,7 @@
   let finalizedLines = []; // {text, speakerKey, confidence}
   let recordedChunks = [];
   let audioBlobUrl = null;
+  let currentAudioBlob = null;
   let correctionOk = false;
   let speakerNames = {}; // speakerKey -> nom choisi par l'utilisateur
   let seenSpeakers = new Set(); // speakerKey déjà affiché dans la légende
@@ -1356,8 +1357,8 @@
 
     if (recordedChunks.length > 0) {
       if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
-      const blob = new Blob(recordedChunks, { type: 'audio/webm' });
-      audioBlobUrl = URL.createObjectURL(blob);
+      currentAudioBlob = new Blob(recordedChunks, { type: 'audio/webm' });
+      audioBlobUrl = URL.createObjectURL(currentAudioBlob);
       downloadAudioLink.href = audioBlobUrl;
       downloadAudioLink.download = 'souffleur-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.webm';
       downloadAudioLink.classList.remove('hidden');
@@ -1368,6 +1369,7 @@
       playbackRateBtn.textContent = '1x';
       playbackRateBtn.classList.remove('hidden');
     } else {
+      currentAudioBlob = null;
       downloadAudioLink.classList.add('hidden');
       noAudioHint.classList.remove('hidden');
       audioPlayerEl.classList.add('hidden');
@@ -1516,8 +1518,10 @@
       summary: summaryTextEl.value,
       actions: actions.slice(),
       corrected: true,
+      hasAudio: !!currentAudioBlob,
     };
     saveMeetingToHistory(entry);
+    if (currentAudioBlob) saveAudioRecording(entry.id, currentAudioBlob);
 
     if (driveConfig()) {
       const fileName = 'reunion-' + entry.date.slice(0, 10) + '-' +
@@ -1532,6 +1536,7 @@
     finalizedLines = [];
     recentText = '';
     recordedChunks = [];
+    currentAudioBlob = null;
     transcriptEl.innerHTML = '';
     suggestionsEl.innerHTML = '<div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div>';
     finalizeView.classList.add('hidden');
@@ -1549,6 +1554,54 @@
     const hist = loadHistory();
     hist.unshift(entry);
     try { localStorage.setItem('souffleur_web_history', JSON.stringify(hist)); } catch (e) {}
+  }
+
+  // ---------------- Audio des réunions passées (IndexedDB) ----------------
+  // Le localStorage ne peut pas stocker de gros fichiers binaires : les
+  // enregistrements audio des réunions terminées sont donc gardés dans
+  // IndexedDB (bien plus grande capacité), indexés par id de réunion.
+  const AUDIO_DB_NAME = 'souffleur_web_audio';
+  const AUDIO_STORE = 'recordings';
+  function openAudioDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(AUDIO_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(AUDIO_STORE)) {
+          req.result.createObjectStore(AUDIO_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function saveAudioRecording(id, blob) {
+    try {
+      const db = await openAudioDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(AUDIO_STORE, 'readwrite');
+        tx.objectStore(AUDIO_STORE).put({ id, blob });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (e) { /* best-effort : l'historique texte reste sauvegardé même si l'audio échoue */ }
+  }
+  async function loadAudioRecording(id) {
+    try {
+      const db = await openAudioDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(AUDIO_STORE, 'readonly');
+        const req = tx.objectStore(AUDIO_STORE).get(id);
+        req.onsuccess = () => resolve(req.result ? req.result.blob : null);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (e) { return null; }
+  }
+  async function deleteAudioRecording(id) {
+    try {
+      const db = await openAudioDb();
+      const tx = db.transaction(AUDIO_STORE, 'readwrite');
+      tx.objectStore(AUDIO_STORE).delete(id);
+    } catch (e) {}
   }
   function renderHistoryStats(hist) {
     const now = Date.now();
@@ -1592,8 +1645,46 @@
         '<div class="hint"><b>Transcription brute</b></div><div style="white-space:pre-wrap;">' + m.lines.map((l) =>
           escapeHtml(labelFor(l.speakerKey, m.speakerNames) + ': ' + l.text) +
           (l.tr ? '<br><span style="color:var(--muted); font-style:italic;">' + escapeHtml(l.tr) + '</span>' : '')
-        ).join('<br>') + '</div>';
-      item.addEventListener('click', () => detail.classList.toggle('hidden'));
+        ).join('<br>') + '</div>' +
+        (m.hasAudio
+          ? '<div class="hint" style="margin-top:8px;"><b>Enregistrement audio</b></div>' +
+            '<div class="audio-wrap"><button class="secondary small" data-load-audio>Charger l\'audio</button></div>'
+          : '');
+      let audioLoaded = false;
+      item.addEventListener('click', (ev) => {
+        if (ev.target && ev.target.dataset && ev.target.dataset.loadAudio !== undefined) return; // géré séparément
+        detail.classList.toggle('hidden');
+      });
+      if (m.hasAudio) {
+        const loadBtn = detail.querySelector('[data-load-audio]');
+        loadBtn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          if (audioLoaded) return;
+          audioLoaded = true;
+          loadBtn.textContent = 'Chargement...';
+          const blob = await loadAudioRecording(m.id);
+          const wrap = loadBtn.parentElement;
+          if (!blob) {
+            wrap.innerHTML = '<span class="hint">Audio introuvable (peut-être effacé du navigateur).</span>';
+            return;
+          }
+          const url = URL.createObjectURL(blob);
+          wrap.innerHTML = '';
+          const audioEl = document.createElement('audio');
+          audioEl.controls = true;
+          audioEl.src = url;
+          audioEl.style.width = '100%';
+          const dl = document.createElement('a');
+          dl.href = url;
+          dl.download = 'souffleur-' + m.date.slice(0, 10) + '.webm';
+          dl.textContent = 'Télécharger';
+          dl.style.display = 'inline-block';
+          dl.style.marginTop = '6px';
+          wrap.appendChild(audioEl);
+          wrap.appendChild(document.createElement('br'));
+          wrap.appendChild(dl);
+        });
+      }
       item.appendChild(detail);
       historyListEl.appendChild(item);
     });
