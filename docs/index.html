@@ -92,6 +92,7 @@
     cursor: pointer;
   }
   button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  button.danger-active { background: var(--err); border-color: var(--err); color: #fff; }
   button.danger { background: transparent; border: 1px solid #5c2626; color: var(--err); }
   button.small { padding: 5px 10px; font-size: 12px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
@@ -265,9 +266,13 @@
         </div>
         <div class="controls">
           <button class="secondary" id="backTo2Btn">Précédent</button>
-          <button id="startBtn">Démarrer l'écoute</button>
+          <button id="startBtn">🖥️ Démarrer avec le son système (partage d'écran)</button>
         </div>
-        <div class="status" id="status">Au démarrage, choisis "Tout l'écran" et coche "Partager l'audio système" dans la fenêtre Chrome.</div>
+        <div class="controls" style="margin-top:4px;">
+          <button class="secondary" id="startMicOnlyBtn" type="button">🎙️ Démarrer micro seul (sans partage d'écran)</button>
+        </div>
+        <div class="hint">Le partage d'écran est la seule façon dont un navigateur peut capter le son d'une appli comme Teams (limitation du navigateur, pas un choix de l'app) — utile si la réunion se passe ailleurs que dans tes haut-parleurs. "Micro seul" suffit si tu veux juste transcrire ta propre voix, ou si tout le monde est dans la même pièce avec un seul micro.</div>
+        <div class="status" id="status">Au démarrage avec le son système, choisis "Tout l'écran" et coche "Partager l'audio système" dans la fenêtre Chrome.</div>
       </div>
     </div>
 
@@ -276,9 +281,14 @@
       <div class="panel">
         <div class="controls">
           <button id="stopBtn" class="secondary">Terminer la réunion</button>
+          <button id="muteMicBtn" class="secondary" type="button">🎙️ Couper le micro</button>
+          <label style="display:flex; align-items:center; gap:6px; color:var(--text); margin:0;">
+            <input type="checkbox" id="translateEnabledLive" style="width:auto;" />
+            🌐 Traduire en direct
+          </label>
         </div>
         <div class="status" id="liveStatus"></div>
-        <div class="hint">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer.</div>
+        <div class="hint">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer. Coupe le micro quand tu n'es pas celui qui parle si une autre personne autour de toi est captée par erreur.</div>
         <div class="spk-chips" id="speakersLegend"></div>
       </div>
       <div class="live-grid">
@@ -387,7 +397,10 @@
 
     <div class="panel">
       <h2>Base de connaissance importée</h2>
-      <div class="hint">Optionnel. Importe des fichiers texte/markdown (specs, docs projet...) utilisés comme contexte supplémentaire pour l'IA, en plus du champ "Notes de préparation" de chaque réunion.</div>
+      <div class="hint">
+        À quoi ça sert : donner à l'IA des documents de contexte (specs, glossaire métier, notes de projet) pour des suggestions/résumés plus précis. Concrètement, plus l'IA en sait sur ton projet, moins elle "invente".<br><br>
+        <b>Si la synchronisation Drive ci-dessous est configurée, tu n'as normalement pas besoin de cette section</b> : tout fichier texte déposé dans ton dossier Drive est déjà récupéré automatiquement. Ceci n'est utile que pour un document ponctuel que tu ne veux pas mettre sur Drive, ou si tu n'utilises pas Drive du tout.
+      </div>
       <input type="file" id="kbFileInput" accept=".txt,.md,.markdown" multiple />
       <div class="hint" id="kbStatus" style="margin-top:6px;">Aucune base importée.</div>
       <div class="controls">
@@ -438,6 +451,7 @@
   const cardDaijour = $('cardDaijour');
   const cardStandard = $('cardStandard');
   const startBtn = $('startBtn');
+  const startMicOnlyBtn = $('startMicOnlyBtn');
   const stopBtn = $('stopBtn');
   const finishBtn = $('finishBtn');
   const statusEl = $('status');
@@ -482,6 +496,8 @@
   const kbStatusEl = $('kbStatus');
   const clearKbBtn = $('clearKbBtn');
   const translateEnabledEl = $('translateEnabled');
+  const translateEnabledLiveEl = $('translateEnabledLive');
+  const muteMicBtn = $('muteMicBtn');
   const driveUrlEl = $('driveUrl');
   const driveTokenEl = $('driveToken');
   const driveSyncBtn = $('driveSyncBtn');
@@ -558,6 +574,7 @@
         geminiKeyEl.value = cfg.gemini || '';
         contextEl.value = cfg.context || '';
         translateEnabledEl.checked = !!cfg.translateEnabled;
+        translateEnabledLiveEl.checked = !!cfg.translateEnabled;
         driveUrlEl.value = cfg.driveUrl || '';
         driveTokenEl.value = cfg.driveToken || '';
       }
@@ -593,6 +610,22 @@
   }
   [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
+  // Les deux cases "traduire en direct" (Réglages + vue live) pilotent le même réglage.
+  translateEnabledEl.addEventListener('change', () => { translateEnabledLiveEl.checked = translateEnabledEl.checked; });
+  translateEnabledLiveEl.addEventListener('change', () => {
+    translateEnabledEl.checked = translateEnabledLiveEl.checked;
+    saveConfig();
+  });
+
+  // ---------------- Couper le micro (en direct) ----------------
+  let micMuted = false;
+  muteMicBtn.addEventListener('click', () => {
+    if (!micStream) return;
+    micMuted = !micMuted;
+    micStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
+    muteMicBtn.textContent = micMuted ? '🔇 Micro coupé (cliquer pour réactiver)' : '🎙️ Couper le micro';
+    muteMicBtn.classList.toggle('danger-active', micMuted);
+  });
 
   // ---------------- Glossaire personnel ----------------
   // Format texte compatible avec le glossaire de l'appli mobile :
@@ -731,7 +764,7 @@
   }
   const GLOSSARY_DRIVE_FILE = 'glossaire-souffleur.md';
   const DICT_DRIVE_FILE = 'dictionnaire-personnel-souffleur.md';
-  driveSyncBtn.addEventListener('click', async () => {
+  async function performDriveSync() {
     driveSyncBtn.disabled = true;
     driveSyncStatusEl.textContent = 'Synchronisation...';
     try {
@@ -765,7 +798,8 @@
       driveSyncStatusEl.textContent = 'Erreur de synchronisation : ' + e.message;
     }
     driveSyncBtn.disabled = false;
-  });
+  }
+  driveSyncBtn.addEventListener('click', performDriveSync);
 
   function renderKeywordChips() {
     keywordChipsEl.innerHTML = '';
@@ -913,10 +947,15 @@
     speakersLegendEl.appendChild(chip);
   }
 
-  startBtn.addEventListener('click', startMeeting);
+  startBtn.addEventListener('click', () => startMeeting(true));
+  startMicOnlyBtn.addEventListener('click', () => startMeeting(false));
   stopBtn.addEventListener('click', endMeeting);
 
-  async function startMeeting() {
+  // withSystemAudio=false : mode "micro seul", sans partage d'écran — le
+  // navigateur ne peut capter le son d'une autre appli (Teams, etc.) QUE via
+  // le partage d'écran (limitation du navigateur, pas un choix de l'app),
+  // donc ce mode ne transcrit que la voix captée par le micro.
+  async function startMeeting(withSystemAudio) {
     const dgKey = deepgramKeyEl.value.trim();
     if (!dgKey) {
       setStatus('Renseigne au moins la clé Deepgram avant de démarrer.', 'err');
@@ -925,17 +964,23 @@
     speakerNames = {};
     seenSpeakers = new Set();
     speakersLegendEl.innerHTML = '';
+    micMuted = false;
+    muteMicBtn.textContent = '🎙️ Couper le micro';
+    muteMicBtn.classList.remove('danger-active');
     try {
-      const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-      displayStream = display;
-      const audioTracks = display.getAudioTracks();
-      if (audioTracks.length === 0) {
-        display.getTracks().forEach((t) => t.stop());
-        setStatus('Aucun son partagé. Relance et coche bien "Partager l\'audio système" (choisis "Tout l\'écran").', 'err');
-        return;
+      let sysStream = null;
+      if (withSystemAudio) {
+        const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        displayStream = display;
+        const audioTracks = display.getAudioTracks();
+        if (audioTracks.length === 0) {
+          display.getTracks().forEach((t) => t.stop());
+          setStatus('Aucun son partagé. Relance et coche bien "Partager l\'audio système" (choisis "Tout l\'écran").', 'err');
+          return;
+        }
+        display.getVideoTracks().forEach((t) => t.stop());
+        sysStream = new MediaStream(audioTracks);
       }
-      display.getVideoTracks().forEach((t) => t.stop());
-      const sysStream = new MediaStream(audioTracks);
 
       try {
         micStream = await navigator.mediaDevices.getUserMedia({
@@ -948,16 +993,20 @@
         });
         micConnected = true;
       } catch (e) {
-        setStatus('Micro non disponible (' + e.message + '), seul le son système sera transcrit.', 'warn');
         micStream = null;
         micConnected = false;
+        if (!withSystemAudio) {
+          setStatus('Micro indisponible (' + e.message + ') : impossible de démarrer en mode micro seul.', 'err');
+          return;
+        }
+        setStatus('Micro non disponible (' + e.message + '), seul le son système sera transcrit.', 'warn');
       }
 
       // Flux mixé, uniquement pour le fichier audio téléchargeable en fin de
       // réunion — jamais envoyé à Deepgram.
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const destination = audioCtx.createMediaStreamDestination();
-      audioCtx.createMediaStreamSource(sysStream).connect(destination);
+      if (sysStream) audioCtx.createMediaStreamSource(sysStream).connect(destination);
       if (micConnected) audioCtx.createMediaStreamSource(micStream).connect(destination);
       mediaStream = destination.stream;
 
@@ -1004,24 +1053,26 @@
       const sysParams = 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true&diarize=true';
       const micParams = 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true';
 
-      wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
-      wsSys.binaryType = 'arraybuffer';
-      wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); };
-      wsSys.onmessage = (evt) => {
-        try {
-          const msg = JSON.parse(evt.data);
-          const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
-          if (!alt) return;
-          const text = alt.transcript || '';
-          if (!text) return;
-          const idx = dominantSpeakerIndex(alt.words);
-          handleTranscript(text, !!msg.is_final, alt.confidence, 'other:' + idx);
-        } catch (e) { /* ignore non-JSON frames */ }
-      };
-      wsSys.onerror = () => setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err');
-      wsSys.onclose = () => {
-        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
-      };
+      if (sysStream) {
+        wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
+        wsSys.binaryType = 'arraybuffer';
+        wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); };
+        wsSys.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
+            if (!alt) return;
+            const text = alt.transcript || '';
+            if (!text) return;
+            const idx = dominantSpeakerIndex(alt.words);
+            handleTranscript(text, !!msg.is_final, alt.confidence, 'other:' + idx);
+          } catch (e) { /* ignore non-JSON frames */ }
+        };
+        wsSys.onerror = () => setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err');
+        wsSys.onclose = () => {
+          if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
+        };
+      }
 
       if (micConnected) {
         wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + micParams, ['token', dgKey]);
@@ -1046,7 +1097,7 @@
         };
       }
 
-      display.getTracks().forEach((t) => t.addEventListener('ended', endMeeting));
+      if (displayStream) displayStream.getTracks().forEach((t) => t.addEventListener('ended', endMeeting));
     } catch (e) {
       setStatus('Capture annulée ou refusée : ' + e.message, 'err');
     }
@@ -1692,14 +1743,27 @@
           audioEl.controls = true;
           audioEl.src = url;
           audioEl.style.width = '100%';
+          const rateBtn = document.createElement('button');
+          rateBtn.className = 'secondary small';
+          rateBtn.type = 'button';
+          rateBtn.textContent = '1x';
+          rateBtn.style.marginTop = '6px';
+          rateBtn.addEventListener('click', () => {
+            const cur = PLAYBACK_RATES.indexOf(audioEl.playbackRate);
+            const next = PLAYBACK_RATES[(cur + 1) % PLAYBACK_RATES.length];
+            audioEl.playbackRate = next;
+            rateBtn.textContent = next + 'x';
+          });
           const dl = document.createElement('a');
           dl.href = url;
           dl.download = 'souffleur-' + m.date.slice(0, 10) + '.webm';
           dl.textContent = 'Télécharger';
           dl.style.display = 'inline-block';
           dl.style.marginTop = '6px';
+          dl.style.marginLeft = '8px';
           wrap.appendChild(audioEl);
           wrap.appendChild(document.createElement('br'));
+          wrap.appendChild(rateBtn);
           wrap.appendChild(dl);
         });
       }
@@ -1710,6 +1774,9 @@
 
   loadConfig();
   showStep(1);
+  // Synchronise automatiquement au chargement si Drive est déjà configuré,
+  // pour que le glossaire soit prêt sans clic manuel à chaque session.
+  if (driveConfig()) performDriveSync();
 })();
 </script>
 </body>
