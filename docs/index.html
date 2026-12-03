@@ -480,6 +480,7 @@
       </div>
       <label>Client ID OAuth Google</label>
       <input type="text" id="driveOauthClientId" placeholder="xxxxxxxx.apps.googleusercontent.com" />
+      <div class="hint">Les audios sont rangés automatiquement dans un dossier dédié "Souffleur - Audios", créé une seule fois à la première connexion (pas besoin de choisir un dossier à la main).</div>
       <div class="controls">
         <button class="secondary small" id="driveOauthConnectBtn" type="button">🔗 Connecter Google Drive (audio)</button>
       </div>
@@ -634,6 +635,7 @@
         driveUrlEl.value = cfg.driveUrl || '';
         driveTokenEl.value = cfg.driveToken || '';
         driveOauthClientIdEl.value = cfg.driveOauthClientId || '';
+        driveAudioFolderId = cfg.driveAudioFolderId || null;
       }
     } catch (e) { /* ignore */ }
     try {
@@ -663,6 +665,7 @@
         driveUrl: driveUrlEl.value,
         driveToken: driveTokenEl.value,
         driveOauthClientId: driveOauthClientIdEl.value,
+        driveAudioFolderId: driveAudioFolderId,
       }));
     } catch (e) { /* ignore */ }
   }
@@ -825,6 +828,7 @@
   // l'API Drive avec un token OAuth obtenu via Google Identity Services
   // (scope drive.file : l'appli ne peut voir que les fichiers qu'elle crée).
   let driveTokenClient = null;
+  let driveAudioFolderId = null; // dossier "Souffleur - Audios", créé une seule fois
   let driveAccessToken = null;
   let driveAccessTokenExpiry = 0;
 
@@ -877,6 +881,26 @@
   // Upload binaire direct vers l'API Drive (multipart/related), pour obtenir
   // un vrai fichier audio lisible depuis Drive (contrairement au texte
   // chunké de la passerelle Apps Script).
+  // Crée (une seule fois) un dossier dédié "Souffleur - Audios" dans Drive et
+  // mémorise son ID, pour que tous les audios soient rangés au même endroit
+  // sans que l'utilisateur ait à indiquer un dossier à la main. Avec le
+  // scope drive.file, l'app ne peut écrire que dans un dossier qu'elle a
+  // elle-même créé (ou que l'utilisateur lui a ouvert/partagé) — créer son
+  // propre dossier dès le départ évite ce problème de permission.
+  async function ensureDriveFolder(token) {
+    if (driveAudioFolderId) return driveAudioFolderId;
+    const res = await fetch('https://www.googleapis.com/drive/v3/files', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Souffleur - Audios', mimeType: 'application/vnd.google-apps.folder' }),
+    });
+    if (!res.ok) throw new Error('création du dossier Drive : HTTP ' + res.status);
+    const data = await res.json();
+    driveAudioFolderId = data.id;
+    saveConfig();
+    return driveAudioFolderId;
+  }
+
   async function uploadAudioBlobToDrive(name, blob) {
     if (!driveOauthClientIdEl.value.trim()) return { skipped: true };
     let token;
@@ -885,7 +909,8 @@
     } catch (e) {
       return { skipped: true, reason: e.message };
     }
-    const metadata = { name, mimeType: blob.type || 'audio/webm' };
+    const folderId = await ensureDriveFolder(token);
+    const metadata = { name, mimeType: blob.type || 'audio/webm', parents: [folderId] };
     const boundary = 'souffleur-' + Date.now();
     const metaPart = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
       JSON.stringify(metadata) + '\r\n--' + boundary + '\r\nContent-Type: ' + (blob.type || 'audio/webm') + '\r\n\r\n';
