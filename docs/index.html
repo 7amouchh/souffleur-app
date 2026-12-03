@@ -214,6 +214,53 @@
       <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement. L'historique des réunions est lui aussi stocké seulement dans ce navigateur, sur ce PC.</div>
     </div>
 
+    <div class="panel" id="advancedPanel">
+      <details>
+        <summary style="cursor:pointer; font-size:14px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em;">Réglages avancés (glossaire, base de connaissance, traduction, sync Drive)</summary>
+        <div style="margin-top:14px;">
+          <h3>Glossaire personnel</h3>
+          <div class="hint">Termes/sigles/noms propres utilisés pour aider l'IA (corrections, résumé). Laisse la définition vide pour un simple mot à bien orthographier.</div>
+          <div id="glossaryList"></div>
+          <div class="controls">
+            <input type="text" id="newGlossaryTerm" placeholder="Terme (ex : PSTGR-662)" style="flex:1;" />
+            <input type="text" id="newGlossaryDef" placeholder="Définition (optionnel)" style="flex:2;" />
+            <button class="secondary small" id="addGlossaryBtn">Ajouter</button>
+          </div>
+
+          <h3 style="margin-top:18px;">Base de connaissance importée</h3>
+          <div class="hint">Importe des fichiers texte/markdown (specs, docs projet...) utilisés comme contexte pour l'IA, en plus du champ "Notes de préparation".</div>
+          <input type="file" id="kbFileInput" accept=".txt,.md,.markdown" multiple />
+          <div class="hint" id="kbStatus" style="margin-top:6px;">Aucune base importée.</div>
+          <div class="controls">
+            <button class="secondary small" id="clearKbBtn">Retirer la base importée</button>
+          </div>
+
+          <h3 style="margin-top:18px;">Traduction live</h3>
+          <label style="display:flex; align-items:center; gap:8px; color:var(--text);">
+            <input type="checkbox" id="translateEnabled" style="width:auto;" />
+            Traduire automatiquement chaque ligne (EN⇄FR)
+          </label>
+
+          <h3 style="margin-top:18px;">Synchronisation Google Drive (optionnel)</h3>
+          <div class="hint">Réutilise le même script Apps Script que l'appli mobile (glossaire + historique partagés entre les deux). Laisse vide pour rester 100% local.</div>
+          <div class="row">
+            <div>
+              <label>URL du script Drive</label>
+              <input type="text" id="driveUrl" placeholder="https://script.google.com/macros/s/.../exec" />
+            </div>
+            <div>
+              <label>Jeton Drive</label>
+              <input type="password" id="driveToken" placeholder="token" />
+            </div>
+          </div>
+          <div class="controls">
+            <button class="secondary small" id="driveSyncBtn">Synchroniser maintenant</button>
+          </div>
+          <div class="hint" id="driveSyncStatus"></div>
+        </div>
+      </details>
+    </div>
+
     <!-- ===== SETUP WIZARD (écrans séparés, comme le mobile) ===== -->
     <div id="setupView">
       <div class="step-indicator">
@@ -407,6 +454,18 @@
   const playbackRateBtn = $('playbackRateBtn');
   const lowConfOnlyBtn = $('lowConfOnlyBtn');
   const copyForClaudeBtn = $('copyForClaudeBtn');
+  const glossaryListEl = $('glossaryList');
+  const newGlossaryTerm = $('newGlossaryTerm');
+  const newGlossaryDef = $('newGlossaryDef');
+  const addGlossaryBtn = $('addGlossaryBtn');
+  const kbFileInput = $('kbFileInput');
+  const kbStatusEl = $('kbStatus');
+  const clearKbBtn = $('clearKbBtn');
+  const translateEnabledEl = $('translateEnabled');
+  const driveUrlEl = $('driveUrl');
+  const driveTokenEl = $('driveToken');
+  const driveSyncBtn = $('driveSyncBtn');
+  const driveSyncStatusEl = $('driveSyncStatus');
 
   // ---------------- Thème clair / sombre ----------------
   function applyTheme(theme) {
@@ -430,6 +489,9 @@
   let meetingType = 'standard';
   let triggerKeywords = [];
   let actions = [];
+  let glossary = []; // [{term, def}]
+  let customKb = ''; // texte concaténé des fichiers importés
+  let qaHistory = []; // [{question, answer, date}] mémoire inter-réunions du souffleur
 
   // Liste de repli des sujets suivis par le projet Daijour (portée de
   // l'app mobile : se corrige à la main ici si la liste change côté
@@ -475,12 +537,26 @@
         groqKeyEl.value = cfg.groq || '';
         geminiKeyEl.value = cfg.gemini || '';
         contextEl.value = cfg.context || '';
+        translateEnabledEl.checked = !!cfg.translateEnabled;
+        driveUrlEl.value = cfg.driveUrl || '';
+        driveTokenEl.value = cfg.driveToken || '';
       }
     } catch (e) { /* ignore */ }
     try {
       triggerKeywords = JSON.parse(localStorage.getItem('souffleur_web_keywords') || '[]');
     } catch (e) { triggerKeywords = []; }
+    try {
+      glossary = JSON.parse(localStorage.getItem('souffleur_web_glossary') || '[]');
+    } catch (e) { glossary = []; }
+    try {
+      customKb = localStorage.getItem('souffleur_web_kb') || '';
+    } catch (e) { customKb = ''; }
+    try {
+      qaHistory = JSON.parse(localStorage.getItem('souffleur_web_qa_history') || '[]');
+    } catch (e) { qaHistory = []; }
     renderKeywordChips();
+    renderGlossary();
+    renderKbStatus();
   }
   function saveConfig() {
     try {
@@ -489,10 +565,94 @@
         groq: groqKeyEl.value,
         gemini: geminiKeyEl.value,
         context: contextEl.value,
+        translateEnabled: translateEnabledEl.checked,
+        driveUrl: driveUrlEl.value,
+        driveToken: driveTokenEl.value,
       }));
     } catch (e) { /* ignore */ }
   }
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl].forEach((el) => el.addEventListener('change', saveConfig));
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, translateEnabledEl, driveUrlEl, driveTokenEl]
+    .forEach((el) => el.addEventListener('change', saveConfig));
+
+  // ---------------- Glossaire personnel ----------------
+  // Format texte compatible avec le glossaire de l'appli mobile :
+  // "- **terme** : définition" (pour une éventuelle synchro Drive).
+  function glossaryToText(g) {
+    return g.map((e) => '- **' + e.term + '** : ' + (e.def || '')).join('\n');
+  }
+  function glossaryFromText(text) {
+    const out = [];
+    const re = /^-\s*\*\*(.+?)\*\*\s*:\s*(.*)$/gm;
+    let m;
+    while ((m = re.exec(text))) {
+      const term = m[1].trim();
+      if (term) out.push({ term, def: (m[2] || '').trim() });
+    }
+    return out;
+  }
+  function saveGlossary() {
+    try { localStorage.setItem('souffleur_web_glossary', JSON.stringify(glossary)); } catch (e) {}
+  }
+  function renderGlossary() {
+    glossaryListEl.innerHTML = '';
+    glossary.forEach((g, i) => {
+      const row = document.createElement('div');
+      row.className = 'action-row';
+      const label = document.createElement('div');
+      label.style.flex = '1';
+      label.innerHTML = '<b>' + escapeHtml(g.term) + '</b>' + (g.def ? ' : ' + escapeHtml(g.def) : '');
+      const del = document.createElement('button');
+      del.className = 'secondary small';
+      del.textContent = '✕';
+      del.addEventListener('click', () => { glossary.splice(i, 1); saveGlossary(); renderGlossary(); });
+      row.appendChild(label); row.appendChild(del);
+      glossaryListEl.appendChild(row);
+    });
+  }
+  addGlossaryBtn.addEventListener('click', () => {
+    const term = newGlossaryTerm.value.trim();
+    if (!term) return;
+    glossary.push({ term, def: newGlossaryDef.value.trim() });
+    saveGlossary();
+    newGlossaryTerm.value = ''; newGlossaryDef.value = '';
+    renderGlossary();
+  });
+
+  // ---------------- Base de connaissance importée ----------------
+  function renderKbStatus() {
+    if (customKb.trim()) {
+      kbStatusEl.textContent = 'Base importée : ' + Math.round(customKb.length / 1000) + ' k caractères.';
+    } else {
+      kbStatusEl.textContent = 'Aucune base importée.';
+    }
+  }
+  kbFileInput.addEventListener('change', async () => {
+    const files = Array.from(kbFileInput.files || []);
+    if (files.length === 0) return;
+    const texts = await Promise.all(files.map((f) => f.text()));
+    customKb = texts.join('\n\n---\n\n');
+    try { localStorage.setItem('souffleur_web_kb', customKb); } catch (e) {
+      kbStatusEl.textContent = 'Erreur : fichier(s) trop volumineux pour le stockage local.';
+      return;
+    }
+    renderKbStatus();
+    kbFileInput.value = '';
+  });
+  clearKbBtn.addEventListener('click', () => {
+    customKb = '';
+    try { localStorage.removeItem('souffleur_web_kb'); } catch (e) {}
+    renderKbStatus();
+  });
+
+  // Contexte complet envoyé à l'IA : notes de préparation + glossaire + base importée.
+  function fullAiContext() {
+    const parts = [];
+    const ctx = contextEl.value.trim();
+    if (ctx) parts.push(ctx);
+    if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + glossaryToText(glossary));
+    if (customKb.trim()) parts.push('Base de connaissance :\n' + customKb.trim());
+    return parts.join('\n\n');
+  }
 
   function renderKeywordChips() {
     keywordChipsEl.innerHTML = '';
@@ -843,7 +1003,7 @@
     suggestionsEl.prepend(card);
     const answerEl = card.querySelector('.a');
 
-    const context = contextEl.value.trim();
+    const context = fullAiContext();
     const groqKey = groqKeyEl.value.trim();
     const geminiKey = geminiKeyEl.value.trim();
 
@@ -994,9 +1154,12 @@
     const groqKey = groqKeyEl.value.trim();
     const geminiKey = geminiKeyEl.value.trim();
     const fullText = finalizedLines.map((l) => labelFor(l.speakerKey) + ': ' + l.text).join('\n');
+    const glossaryHint = glossary.length
+      ? '\n\nCes termes/sigles/noms propres sont probablement corrects, utilise-les si la transcription s\'en approche :\n' + glossaryToText(glossary) + '\n'
+      : '';
     const prompt = 'Voici une transcription automatique de réunion, avec probablement des fautes de frappe, ' +
       'de la ponctuation manquante ou des mots mal transcrits. Corrige-la en gardant le sens et le format ' +
-      '"Intervenant: texte" ligne par ligne, sans rien ajouter ni résumer :\n\n' + fullText;
+      '"Intervenant: texte" ligne par ligne, sans rien ajouter ni résumer :' + glossaryHint + '\n' + fullText;
     autoCorrectBtn.disabled = true;
     autoCorrectBtn.textContent = 'Correction en cours...';
     try {
