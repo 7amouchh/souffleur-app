@@ -104,6 +104,7 @@
   .tline .spk { font-weight: 700; margin-right: 6px; }
   .tline .spk.me { color: var(--accent); }
   .interim { color: var(--muted); font-style: italic; }
+  .tr-line { color: var(--muted); font-style: italic; font-size: 13px; margin: -2px 0 6px 20px; }
   .spk-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
   .spk-chip {
     display: inline-flex; align-items: center; gap: 4px;
@@ -953,7 +954,8 @@
     if (interimDivs[speakerKey]) { interimDivs[speakerKey].remove(); interimDivs[speakerKey] = null; }
 
     const conf = typeof confidence === 'number' ? confidence : 1;
-    finalizedLines.push({ text, speakerKey, confidence: conf });
+    const lineData = { text, speakerKey, confidence: conf };
+    const lineIdx = finalizedLines.push(lineData) - 1;
 
     const line = document.createElement('div');
     line.className = 'tline' + (conf < 0.6 ? ' lowconf' : '');
@@ -967,6 +969,17 @@
     line.appendChild(spk);
     line.appendChild(document.createTextNode(' : ' + text));
     transcriptEl.appendChild(line);
+
+    if (translateEnabledEl.checked) {
+      const trDiv = document.createElement('div');
+      trDiv.className = 'tr-line';
+      trDiv.textContent = 'Traduction...';
+      transcriptEl.appendChild(trDiv);
+      translateText(text).then((t) => {
+        trDiv.textContent = t;
+        lineData.tr = t;
+      }).catch(() => { trDiv.textContent = 'Traduction indisponible.'; });
+    }
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
 
     recentText = (recentText + ' ' + text).slice(-1200);
@@ -1069,6 +1082,23 @@
     return parts && parts.map((p) => p.text).join('');
   }
 
+  // Traduction gratuite (même endpoint non-officiel que l'appli mobile) :
+  // le français est traduit en anglais, tout le reste en français.
+  async function translateText(text) {
+    async function call(target) {
+      const uri = 'https://translate.googleapis.com/translate_a/single?' +
+        'client=gtx&sl=auto&tl=' + target + '&dt=t&q=' + encodeURIComponent(text);
+      const res = await fetch(uri);
+      if (!res.ok) throw new Error('Traduction HTTP ' + res.status);
+      return res.json();
+    }
+    function join(data) { return data[0].map((p) => p[0]).join(''); }
+    let data = await call('fr');
+    const detected = data.length > 2 ? String(data[2]) : '';
+    if (detected.startsWith('fr')) data = await call('en');
+    return join(data);
+  }
+
   function escapeHtml(s) {
     return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -1123,6 +1153,12 @@
       textSpan.addEventListener('blur', () => { finalizedLines[idx].text = textSpan.textContent; });
       div.appendChild(textSpan);
       finalizeTranscriptEl.appendChild(div);
+      if (line.tr) {
+        const trDiv = document.createElement('div');
+        trDiv.className = 'tr-line';
+        trDiv.textContent = line.tr;
+        finalizeTranscriptEl.appendChild(trDiv);
+      }
     });
 
     if (recordedChunks.length > 0) {
@@ -1350,7 +1386,10 @@
         '<div class="hint"><b>Résumé</b></div><div style="margin-bottom:8px; white-space:pre-wrap;">' + escapeHtml(m.summary || '(aucun)') + '</div>' +
         '<div class="hint"><b>Actions</b></div><div style="margin-bottom:8px;">' + (m.actions.length ? m.actions.map((a) => '- [' + (a.done ? 'x' : ' ') + '] ' + escapeHtml(a.text)).join('<br>') : '(aucune)') + '</div>' +
         (m.correctedText ? '<div class="hint"><b>Transcription corrigée</b></div><div style="margin-bottom:8px; white-space:pre-wrap;">' + escapeHtml(m.correctedText) + '</div>' : '') +
-        '<div class="hint"><b>Transcription brute</b></div><div style="white-space:pre-wrap;">' + m.lines.map((l) => escapeHtml(labelFor(l.speakerKey, m.speakerNames) + ': ' + l.text)).join('<br>') + '</div>';
+        '<div class="hint"><b>Transcription brute</b></div><div style="white-space:pre-wrap;">' + m.lines.map((l) =>
+          escapeHtml(labelFor(l.speakerKey, m.speakerNames) + ': ' + l.text) +
+          (l.tr ? '<br><span style="color:var(--muted); font-style:italic;">' + escapeHtml(l.tr) + '</span>' : '')
+        ).join('<br>') + '</div>';
       item.addEventListener('click', () => detail.classList.toggle('hidden'));
       item.appendChild(detail);
       historyListEl.appendChild(item);
