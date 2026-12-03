@@ -264,6 +264,15 @@
         <div class="checklist-item">
           Ton micro et le son système seront envoyés à Deepgram sur 2 canaux séparés : ça permet de distinguer fiablement "Moi" des autres intervenants, sans calibration nécessaire.
         </div>
+        <div class="checklist-item">
+          <span>Langue de la réunion</span>
+          <select id="meetingLanguage" style="margin-top:6px;">
+            <option value="multi">Auto (détecte FR/EN, gère un changement en cours)</option>
+            <option value="fr">Français uniquement</option>
+            <option value="en">English only</option>
+          </select>
+          <div class="hint">En "Auto", le souffleur répond aussi dans la langue détectée. Change-la à tout moment pendant la réunion si besoin (bouton dans la vue en direct).</div>
+        </div>
         <div class="controls">
           <button class="secondary" id="backTo2Btn">Précédent</button>
           <button id="startBtn">🖥️ Démarrer avec le son système (partage d'écran)</button>
@@ -286,6 +295,11 @@
             <input type="checkbox" id="translateEnabledLive" style="width:auto;" />
             🌐 Traduire en direct
           </label>
+          <select id="meetingLanguageLive" class="secondary small" style="width:auto;">
+            <option value="multi">🌍 Langue : Auto</option>
+            <option value="fr">🇫🇷 Langue : Français</option>
+            <option value="en">🇬🇧 Langue : English</option>
+          </select>
         </div>
         <div class="status" id="liveStatus"></div>
         <div class="hint">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer. Coupe le micro quand tu n'es pas celui qui parle si une autre personne autour de toi est captée par erreur.</div>
@@ -498,6 +512,8 @@
   const translateEnabledEl = $('translateEnabled');
   const translateEnabledLiveEl = $('translateEnabledLive');
   const muteMicBtn = $('muteMicBtn');
+  const meetingLanguageEl = $('meetingLanguage');
+  const meetingLanguageLiveEl = $('meetingLanguageLive');
   const driveUrlEl = $('driveUrl');
   const driveTokenEl = $('driveToken');
   const driveSyncBtn = $('driveSyncBtn');
@@ -615,6 +631,14 @@
   translateEnabledLiveEl.addEventListener('change', () => {
     translateEnabledEl.checked = translateEnabledLiveEl.checked;
     saveConfig();
+  });
+
+  // ---------------- Changer la langue en cours de réunion ----------------
+  meetingLanguageLiveEl.addEventListener('change', () => {
+    meetingLanguage = meetingLanguageLiveEl.value;
+    meetingLanguageEl.value = meetingLanguage;
+    setStatus('Changement de langue en cours...', 'warn');
+    connectDeepgramSockets();
   });
 
   // ---------------- Couper le micro (en direct) ----------------
@@ -892,8 +916,11 @@
   let sysRecorder = null;
   let audioCtx = null;
   let micStream = null;
+  let sysStream = null;
   let displayStream = null;
   let micConnected = false;
+  let meetingLanguage = 'multi'; // 'multi' (auto FR/EN), 'fr' ou 'en'
+  let revealedLive = false;
   let interimDivs = {}; // par speakerKey
   let recentText = '';
   let lastSuggestionAt = 0;
@@ -955,6 +982,106 @@
   // navigateur ne peut capter le son d'une autre appli (Teams, etc.) QUE via
   // le partage d'écran (limitation du navigateur, pas un choix de l'app),
   // donc ce mode ne transcrit que la voix captée par le micro.
+  function revealLiveOnce() {
+    if (revealedLive) return;
+    revealedLive = true;
+    setupView.classList.add('hidden');
+    liveView.classList.remove('hidden');
+    setStatus('Connecté à Deepgram. Transcription en cours...', 'ok');
+    const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
+    const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+    mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
+    mediaRecorder.start(250);
+  }
+
+  function startSourceRecorder(stream, socket) {
+    const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
+    const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    rec.ondataavailable = async (e) => {
+      if (e.data && e.data.size > 0 && socket.readyState === WebSocket.OPEN) {
+        socket.send(await e.data.arrayBuffer());
+      }
+    };
+    rec.start(250);
+    return rec;
+  }
+
+  function dominantSpeakerIndex(words) {
+    if (!words || !words.length) return 0;
+    const counts = {};
+    words.forEach((w) => { const sp = w.speaker ?? 0; counts[sp] = (counts[sp] || 0) + 1; });
+    let best = 0, bestCount = -1;
+    Object.keys(counts).forEach((k) => { if (counts[k] > bestCount) { bestCount = counts[k]; best = Number(k); } });
+    return best;
+  }
+
+  // Ouvre (ou ré-ouvre, si on change la langue en cours de réunion) les deux
+  // sockets Deepgram, sur les flux micro/système déjà capturés. Ne touche
+  // jamais à getUserMedia/getDisplayMedia : juste la connexion Deepgram.
+  function connectDeepgramSockets() {
+    const dgKey = deepgramKeyEl.value.trim();
+    if (!dgKey) return;
+    if (wsSys) { try { wsSys.onclose = null; wsSys.close(); } catch (e) {} wsSys = null; }
+    if (wsMic) { try { wsMic.onclose = null; wsMic.close(); } catch (e) {} wsMic = null; }
+    if (sysRecorder) { try { sysRecorder.stop(); } catch (e) {} sysRecorder = null; }
+    if (micRecorder) { try { micRecorder.stop(); } catch (e) {} micRecorder = null; }
+
+    // Côté son système : diarize=true pour distinguer plusieurs
+    // intervenants distants entre eux (renommables). Côté micro : pas
+    // besoin, il n'y a toujours que toi. La langue est soit "multi" (auto
+    // FR/EN, gère un changement de langue en cours de phrase), soit forcée
+    // en fr/en si le choix automatique se trompe trop souvent.
+    const langParam = 'language=' + meetingLanguage;
+    const sysParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&diarize=true';
+    const micParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true';
+
+    if (sysStream) {
+      wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
+      wsSys.binaryType = 'arraybuffer';
+      wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); };
+      wsSys.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
+          if (!alt) return;
+          const text = alt.transcript || '';
+          if (!text) return;
+          const idx = dominantSpeakerIndex(alt.words);
+          handleTranscript(text, !!msg.is_final, alt.confidence, 'other:' + idx);
+        } catch (e) { /* ignore non-JSON frames */ }
+      };
+      wsSys.onerror = () => setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err');
+      wsSys.onclose = () => {
+        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
+      };
+    }
+
+    if (micConnected) {
+      wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + micParams, ['token', dgKey]);
+      wsMic.binaryType = 'arraybuffer';
+      wsMic.onopen = () => {
+        revealLiveOnce();
+        micRecorder = startSourceRecorder(new MediaStream(micStream.getAudioTracks()), wsMic);
+      };
+      wsMic.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
+          if (!alt) return;
+          const text = alt.transcript || '';
+          if (!text) return;
+          handleTranscript(text, !!msg.is_final, alt.confidence, 'me');
+        } catch (e) { /* ignore non-JSON frames */ }
+      };
+      wsMic.onerror = () => setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err');
+      wsMic.onclose = () => {
+        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (micro) fermée.', 'warn');
+      };
+    }
+  }
+
   async function startMeeting(withSystemAudio) {
     const dgKey = deepgramKeyEl.value.trim();
     if (!dgKey) {
@@ -967,8 +1094,11 @@
     micMuted = false;
     muteMicBtn.textContent = '🎙️ Couper le micro';
     muteMicBtn.classList.remove('danger-active');
+    meetingLanguage = meetingLanguageEl.value || 'multi';
+    meetingLanguageLiveEl.value = meetingLanguage;
+    revealedLive = false;
+    sysStream = null;
     try {
-      let sysStream = null;
       if (withSystemAudio) {
         const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
         displayStream = display;
@@ -1011,91 +1141,7 @@
       mediaStream = destination.stream;
 
       recordedChunks = [];
-      let revealedLive = false;
-      function revealLiveOnce() {
-        if (revealedLive) return;
-        revealedLive = true;
-        setupView.classList.add('hidden');
-        liveView.classList.remove('hidden');
-        setStatus('Connecté à Deepgram. Transcription en cours...', 'ok');
-        const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
-        const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-        mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
-        mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
-        mediaRecorder.start(250);
-      }
-
-      function startSourceRecorder(stream, socket) {
-        const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
-        const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-        const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-        rec.ondataavailable = async (e) => {
-          if (e.data && e.data.size > 0 && socket.readyState === WebSocket.OPEN) {
-            socket.send(await e.data.arrayBuffer());
-          }
-        };
-        rec.start(250);
-        return rec;
-      }
-
-      function dominantSpeakerIndex(words) {
-        if (!words || !words.length) return 0;
-        const counts = {};
-        words.forEach((w) => { const sp = w.speaker ?? 0; counts[sp] = (counts[sp] || 0) + 1; });
-        let best = 0, bestCount = -1;
-        Object.keys(counts).forEach((k) => { if (counts[k] > bestCount) { bestCount = counts[k]; best = Number(k); } });
-        return best;
-      }
-
-      // Côté son système : diarize=true pour distinguer plusieurs
-      // intervenants distants entre eux (renommables). Côté micro : pas
-      // besoin, il n'y a toujours que toi.
-      const sysParams = 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true&diarize=true';
-      const micParams = 'model=nova-3&language=multi&punctuate=true&smart_format=true&interim_results=true';
-
-      if (sysStream) {
-        wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
-        wsSys.binaryType = 'arraybuffer';
-        wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); };
-        wsSys.onmessage = (evt) => {
-          try {
-            const msg = JSON.parse(evt.data);
-            const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
-            if (!alt) return;
-            const text = alt.transcript || '';
-            if (!text) return;
-            const idx = dominantSpeakerIndex(alt.words);
-            handleTranscript(text, !!msg.is_final, alt.confidence, 'other:' + idx);
-          } catch (e) { /* ignore non-JSON frames */ }
-        };
-        wsSys.onerror = () => setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err');
-        wsSys.onclose = () => {
-          if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
-        };
-      }
-
-      if (micConnected) {
-        wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + micParams, ['token', dgKey]);
-        wsMic.binaryType = 'arraybuffer';
-        wsMic.onopen = () => {
-          revealLiveOnce();
-          micRecorder = startSourceRecorder(new MediaStream(micStream.getAudioTracks()), wsMic);
-        };
-        wsMic.onmessage = (evt) => {
-          try {
-            const msg = JSON.parse(evt.data);
-            const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
-            if (!alt) return;
-            const text = alt.transcript || '';
-            if (!text) return;
-            handleTranscript(text, !!msg.is_final, alt.confidence, 'me');
-          } catch (e) { /* ignore non-JSON frames */ }
-        };
-        wsMic.onerror = () => setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err');
-        wsMic.onclose = () => {
-          if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (micro) fermée.', 'warn');
-        };
-      }
+      connectDeepgramSockets();
 
       if (displayStream) displayStream.getTracks().forEach((t) => t.addEventListener('ended', endMeeting));
     } catch (e) {
@@ -1225,7 +1271,7 @@
       const context = fullAiContext();
       const groqKey = groqKeyEl.value.trim();
       const geminiKey = geminiKeyEl.value.trim();
-      const prompt = buildPrompt(context, recentText, trigger) + (extraInstruction || '');
+      const prompt = buildPrompt(context, recentText, trigger, detectReplyLanguage()) + (extraInstruction || '');
       try {
         let answer = null;
         if (groqKey) answer = await askGroq(groqKey, prompt);
@@ -1270,9 +1316,29 @@
     await generate();
   }
 
+  // Détecte si la réunion se déroule plutôt en français ou en anglais, pour
+  // que le souffleur réponde dans la bonne langue. Si une langue a été
+  // forcée (réglage "Langue de la réunion"), on s'y tient ; sinon on compte
+  // des mots-outils fréquents dans la transcription récente.
+  const FR_STOPWORDS = /\b(le|la|les|de|des|et|est|une|un|dans|pour|avec|que|qui|pas|vous|nous|je|tu|il|elle|ça|donc|mais|alors|aussi|être|avoir)\b/gi;
+  const EN_STOPWORDS = /\b(the|is|and|of|to|in|for|with|that|you|we|are|this|was|have|be|on|it|not|but|so|will|would)\b/gi;
+  function detectReplyLanguage() {
+    if (meetingLanguage === 'fr') return 'fr';
+    if (meetingLanguage === 'en') return 'en';
+    const sample = recentText.slice(-800);
+    const frCount = (sample.match(FR_STOPWORDS) || []).length;
+    const enCount = (sample.match(EN_STOPWORDS) || []).length;
+    return enCount > frCount ? 'en' : 'fr';
+  }
+
   const DETAIL_SEP = '---DETAIL---';
-  function buildPrompt(context, recent, question) {
+  function buildPrompt(context, recent, question, replyLang) {
+    const lang = replyLang || 'fr';
+    const langInstruction = lang === 'en'
+      ? 'The meeting is in English: reply entirely in English.\n'
+      : 'Réponds entièrement en français.\n';
     return 'Tu es un assistant discret qui souffle une réponse à donner en réunion.\n' +
+      langInstruction +
       (context ? ('Notes de préparation de l\'utilisateur :\n' + context + '\n\n') : '') +
       'Extrait récent de la discussion :\n' + recent + '\n\n' +
       'Point à traiter : ' + question + '\n\n' +
