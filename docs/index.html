@@ -1436,8 +1436,18 @@
   // ---------------- Export "Copier pour Claude" ----------------
   function claudeExportText() {
     const topic = topicInput.value.trim() || '(sans titre)';
-    const transcriptSrc = (correctionOk && correctedTextEl.value.trim()) ||
-      finalizedLines.map((l) => labelFor(l.speakerKey) + ': ' + l.text).join('\n');
+    // Transcription brute avec, le cas échéant, la traduction FR/EN sous
+    // chaque ligne : la version corrigée par l'IA est un texte à plat
+    // (pas de structure par ligne), donc elle ne peut pas porter la
+    // traduction — on garde les deux sections plutôt que de perdre l'une
+    // des deux.
+    const rawTranscript = finalizedLines.map((l) => {
+      const base = labelFor(l.speakerKey) + ': ' + l.text;
+      return l.tr ? base + '\n   (traduction : ' + l.tr + ')' : base;
+    }).join('\n');
+    const correctedSection = (correctionOk && correctedTextEl.value.trim())
+      ? '\n\n## Transcription corrigée (IA)\n' + correctedTextEl.value.trim()
+      : '';
     const actionsSrc = actions.length
       ? actions.map((a) => '- [' + (a.done ? 'x' : ' ') + '] ' + a.text).join('\n')
       : '(aucune)';
@@ -1445,7 +1455,7 @@
       'Date : ' + new Date().toLocaleString('fr-FR') + '\n\n' +
       '## Résumé\n' + (summaryTextEl.value.trim() || '(pas encore généré)') + '\n\n' +
       '## Actions\n' + actionsSrc + '\n\n' +
-      '## Transcription\n' + transcriptSrc;
+      '## Transcription\n' + rawTranscript + correctedSection;
   }
   copyForClaudeBtn.addEventListener('click', async () => {
     try {
