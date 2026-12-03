@@ -263,6 +263,10 @@
             <select id="newDiscussionSubject" style="max-width:260px;"></select>
             <button class="secondary small" id="addDiscussionBtn" type="button">+ Ajouter</button>
           </div>
+          <div style="margin-top:4px;">
+            <button class="secondary small" id="resetDiscussionsBtn" type="button">↺ Réinitialiser la liste des discussions</button>
+            <span class="hint">À utiliser si une discussion affiche des sujets qui ne lui correspondent pas (données de test accumulées) — remet la cartographie de base, retire les ajouts manuels et ceux détectés via Drive.</span>
+          </div>
 
           <div id="subjectHistoryWrap" class="hidden" style="margin-top:12px;">
             <label>Réunions précédentes sur cette discussion</label>
@@ -509,6 +513,7 @@
   const newDiscussionInput = $('newDiscussionInput');
   const newDiscussionSubjectEl = $('newDiscussionSubject');
   const addDiscussionBtn = $('addDiscussionBtn');
+  const resetDiscussionsBtn = $('resetDiscussionsBtn');
   const cardDaijour = $('cardDaijour');
   const cardStandard = $('cardStandard');
   const startBtn = $('startBtn');
@@ -727,6 +732,14 @@
       if (c.querySelector('h4').textContent === name) c.classList.add('selected');
     });
     renderSubjectHistory(name);
+  });
+  resetDiscussionsBtn.addEventListener('click', () => {
+    if (!confirm('Réinitialiser toutes les discussions Daijour ? Ça retire les ajouts manuels et ceux détectés via Drive, et ne garde que la cartographie de base (19 discussions / 12 sujets).')) return;
+    daijourDiscussions = [];
+    saveDaijourDiscussions();
+    mergeDaijourDiscussions(SEED_DAIJOUR_DISCUSSIONS);
+    renderDiscussionCards();
+    subjectHistoryWrap.classList.add('hidden');
   });
 
   // Liste, sous les cartes de discussion, toutes les réunions précédentes
