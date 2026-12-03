@@ -768,8 +768,42 @@
   function capText(text, max) {
     return text.length > max ? text.slice(0, max) + '\n[...tronqué, trop long...]' : text;
   }
+  // Pour une réunion "Daijour" : va chercher dans l'historique local les
+  // réunions précédentes sur EXACTEMENT le même sujet (parmi les 12 de
+  // DAIJOUR_TOPICS), pour que le souffleur connaisse la suite du fil de
+  // discussion et réponde en priorité à partir de ça, pas seulement à
+  // partir du glossaire/base générale.
+  function getDaijourSubjectContext(topic) {
+    if (!topic) return '';
+    const hist = loadHistory().filter((m) => m.type === 'daijour' && m.topic === topic);
+    if (!hist.length) return '';
+    const budget = CTX_PART_BUDGET;
+    let text = '';
+    for (const m of hist.slice(0, 3)) { // les 3 réunions les plus récentes sur ce sujet
+      const d = new Date(m.date).toLocaleDateString('fr-FR');
+      const body = (m.summary && m.summary.trim())
+        ? m.summary.trim()
+        : (m.correctedText && m.correctedText.trim())
+          ? m.correctedText.trim()
+          : (m.lines || []).map((l) => l.text).join(' ');
+      const block = '### Réunion du ' + d + '\n' + body + '\n\n';
+      if (text.length + block.length > budget) break;
+      text += block;
+    }
+    return text.trim();
+  }
+
   function fullAiContext() {
     const parts = [];
+    if (meetingType === 'daijour' && topicInput.value.trim()) {
+      const subjectCtx = getDaijourSubjectContext(topicInput.value.trim());
+      if (subjectCtx) {
+        parts.push(
+          'Historique des réunions précédentes sur EXACTEMENT ce même sujet ("' + topicInput.value.trim() + '") — à utiliser EN PRIORITÉ pour être précis sur ce qui a déjà été dit/décidé :\n' +
+          capText(subjectCtx, CTX_PART_BUDGET)
+        );
+      }
+    }
     const ctx = contextEl.value.trim();
     if (ctx) parts.push(capText(ctx, CTX_PART_BUDGET));
     if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + capText(glossaryToText(glossary), CTX_PART_BUDGET));
