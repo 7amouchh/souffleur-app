@@ -760,14 +760,21 @@
   });
 
   // Contexte complet envoyé à l'IA : notes de préparation + glossaire + base importée + base Drive.
+  // Chaque morceau est plafonné pour éviter un prompt trop gros pour l'IA
+  // (ex. erreur Groq "Request too large" / 413 si la base de connaissance
+  // ou les notes sont trop longues).
   let driveKbText = ''; // récupéré en mémoire seulement (pas persisté dans localStorage)
+  const CTX_PART_BUDGET = 4000; // par morceau
+  function capText(text, max) {
+    return text.length > max ? text.slice(0, max) + '\n[...tronqué, trop long...]' : text;
+  }
   function fullAiContext() {
     const parts = [];
     const ctx = contextEl.value.trim();
-    if (ctx) parts.push(ctx);
-    if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + glossaryToText(glossary));
-    if (customKb.trim()) parts.push('Base de connaissance :\n' + customKb.trim());
-    if (driveKbText.trim()) parts.push('Base de connaissance (Drive) :\n' + driveKbText.trim());
+    if (ctx) parts.push(capText(ctx, CTX_PART_BUDGET));
+    if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + capText(glossaryToText(glossary), CTX_PART_BUDGET));
+    if (customKb.trim()) parts.push('Base de connaissance :\n' + capText(customKb.trim(), CTX_PART_BUDGET));
+    if (driveKbText.trim()) parts.push('Base de connaissance (Drive) :\n' + capText(driveKbText.trim(), CTX_PART_BUDGET));
     return parts.join('\n\n');
   }
 
@@ -921,8 +928,17 @@
       const data = await fetchFromDrive();
       const base = data.base || [];
       const fresh = data.fresh || [];
+      // Budget de caractères pour la base de connaissance Drive : sans ça,
+      // un dossier contenant beaucoup de fichiers (ex. d'anciens comptes-
+      // rendus de réunion) peut faire exploser la taille du prompt envoyé à
+      // l'IA (erreur Groq "Request too large"/413). On garde en priorité
+      // les fichiers les plus récents ("fresh"), et on s'arrête une fois le
+      // budget atteint plutôt que de tout inclure.
+      const KB_CHAR_BUDGET = 4000;
       const kbParts = [];
+      let kbChars = 0;
       let driveGlossary = [];
+      let skipped = 0;
       fresh.concat(base).forEach((f) => {
         const path = (f.path || '').split('/').pop();
         if (path === GLOSSARY_DRIVE_FILE) {
@@ -932,7 +948,10 @@
             (f.text || '').split(',').map((t) => t.trim()).filter(Boolean).map((t) => ({ term: t, def: '' }))
           );
         } else if ((f.text || '').trim()) {
-          kbParts.push('## ' + f.path + (f.modified ? ' (modifié le ' + f.modified + ')' : '') + '\n' + f.text);
+          if (kbChars >= KB_CHAR_BUDGET) { skipped++; return; }
+          const part = '## ' + f.path + (f.modified ? ' (modifié le ' + f.modified + ')' : '') + '\n' + f.text;
+          kbParts.push(part);
+          kbChars += part.length;
         }
       });
       // Fusionne : un terme déjà présent localement garde sa définition locale.
@@ -943,7 +962,8 @@
       driveKbText = kbParts.join('\n\n');
       saveConfig();
       driveSyncStatusEl.textContent = 'Synchronisé le ' + new Date().toLocaleString('fr-FR') +
-        ' — ' + base.length + ' fichier(s) de base, ' + fresh.length + ' nouveau(x).';
+        ' — ' + base.length + ' fichier(s) de base, ' + fresh.length + ' nouveau(x)' +
+        (skipped ? ' (' + skipped + ' fichier(s) ignoré(s), base de connaissance déjà pleine)' : '') + '.';
     } catch (e) {
       driveSyncStatusEl.textContent = 'Erreur de synchronisation : ' + e.message;
     }
