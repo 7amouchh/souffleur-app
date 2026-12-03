@@ -202,77 +202,12 @@
   </div>
 
   <div class="tabs">
-    <button id="tabMeetingBtn" class="active">Réunion</button>
-    <button id="tabHistoryBtn">Historique</button>
+    <button id="tabMeetingBtn" class="active">🎙️ Réunion</button>
+    <button id="tabHistoryBtn">🗂️ Historique</button>
+    <button id="tabSettingsBtn">⚙️ Réglages</button>
   </div>
 
   <div id="tabMeeting">
-    <div class="panel" id="configPanel">
-      <h2>Configuration</h2>
-      <div class="row">
-        <div>
-          <label>Clé API Deepgram</label>
-          <input type="password" id="deepgramKey" placeholder="dg_..." />
-        </div>
-        <div>
-          <label>Clé API Groq</label>
-          <input type="password" id="groqKey" placeholder="gsk_..." />
-        </div>
-        <div>
-          <label>Clé API Gemini (optionnel, secours)</label>
-          <input type="password" id="geminiKey" placeholder="AIza..." />
-        </div>
-      </div>
-      <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement. L'historique des réunions est lui aussi stocké seulement dans ce navigateur, sur ce PC.</div>
-    </div>
-
-    <div class="panel" id="advancedPanel">
-      <details>
-        <summary style="cursor:pointer; font-size:14px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em;">Réglages avancés (glossaire, base de connaissance, traduction, sync Drive)</summary>
-        <div style="margin-top:14px;">
-          <h3>Glossaire personnel</h3>
-          <div class="hint">Termes/sigles/noms propres utilisés pour aider l'IA (corrections, résumé). Laisse la définition vide pour un simple mot à bien orthographier.</div>
-          <div id="glossaryList"></div>
-          <div class="controls">
-            <input type="text" id="newGlossaryTerm" placeholder="Terme (ex : PSTGR-662)" style="flex:1;" />
-            <input type="text" id="newGlossaryDef" placeholder="Définition (optionnel)" style="flex:2;" />
-            <button class="secondary small" id="addGlossaryBtn">Ajouter</button>
-          </div>
-
-          <h3 style="margin-top:18px;">Base de connaissance importée</h3>
-          <div class="hint">Importe des fichiers texte/markdown (specs, docs projet...) utilisés comme contexte pour l'IA, en plus du champ "Notes de préparation".</div>
-          <input type="file" id="kbFileInput" accept=".txt,.md,.markdown" multiple />
-          <div class="hint" id="kbStatus" style="margin-top:6px;">Aucune base importée.</div>
-          <div class="controls">
-            <button class="secondary small" id="clearKbBtn">Retirer la base importée</button>
-          </div>
-
-          <h3 style="margin-top:18px;">Traduction live</h3>
-          <label style="display:flex; align-items:center; gap:8px; color:var(--text);">
-            <input type="checkbox" id="translateEnabled" style="width:auto;" />
-            Traduire automatiquement chaque ligne (EN⇄FR)
-          </label>
-
-          <h3 style="margin-top:18px;">Synchronisation Google Drive (optionnel)</h3>
-          <div class="hint">Réutilise le même script Apps Script que l'appli mobile (glossaire + historique partagés entre les deux). Laisse vide pour rester 100% local.</div>
-          <div class="row">
-            <div>
-              <label>URL du script Drive</label>
-              <input type="text" id="driveUrl" placeholder="https://script.google.com/macros/s/.../exec" />
-            </div>
-            <div>
-              <label>Jeton Drive</label>
-              <input type="password" id="driveToken" placeholder="token" />
-            </div>
-          </div>
-          <div class="controls">
-            <button class="secondary small" id="driveSyncBtn">Synchroniser maintenant</button>
-          </div>
-          <div class="hint" id="driveSyncStatus"></div>
-        </div>
-      </details>
-    </div>
-
     <!-- ===== SETUP WIZARD (écrans séparés, comme le mobile) ===== -->
     <div id="setupView">
       <div class="step-indicator">
@@ -417,6 +352,77 @@
       <div id="historyList"><div class="hint">Aucune réunion enregistrée pour l'instant.</div></div>
     </div>
   </div>
+
+  <div id="tabSettings" class="hidden">
+    <div class="panel" id="configPanel">
+      <h2>Clés API</h2>
+      <div class="hint">Indispensable : sans ça, rien ne peut démarrer. Deepgram transcrit l'audio ; Groq (ou Gemini en secours) génère les suggestions, corrections et résumés.</div>
+      <div class="row">
+        <div>
+          <label>Clé API Deepgram</label>
+          <input type="password" id="deepgramKey" placeholder="dg_..." />
+        </div>
+        <div>
+          <label>Clé API Groq</label>
+          <input type="password" id="groqKey" placeholder="gsk_..." />
+        </div>
+        <div>
+          <label>Clé API Gemini (optionnel, secours)</label>
+          <input type="password" id="geminiKey" placeholder="AIza..." />
+        </div>
+      </div>
+      <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement. L'historique des réunions est lui aussi stocké seulement dans ce navigateur, sur ce PC.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Glossaire personnel</h2>
+      <div class="hint">Optionnel. Sigles, noms propres ou termes métier à bien reconnaître — l'IA s'en sert pour corriger la transcription et rédiger de meilleurs résumés. Laisse la définition vide pour un simple mot à bien orthographier.</div>
+      <div id="glossaryList"></div>
+      <div class="controls">
+        <input type="text" id="newGlossaryTerm" placeholder="Terme (ex : PSTGR-662)" style="flex:1;" />
+        <input type="text" id="newGlossaryDef" placeholder="Définition (optionnel)" style="flex:2;" />
+        <button class="secondary small" id="addGlossaryBtn">Ajouter</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Base de connaissance importée</h2>
+      <div class="hint">Optionnel. Importe des fichiers texte/markdown (specs, docs projet...) utilisés comme contexte supplémentaire pour l'IA, en plus du champ "Notes de préparation" de chaque réunion.</div>
+      <input type="file" id="kbFileInput" accept=".txt,.md,.markdown" multiple />
+      <div class="hint" id="kbStatus" style="margin-top:6px;">Aucune base importée.</div>
+      <div class="controls">
+        <button class="secondary small" id="clearKbBtn">Retirer la base importée</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Traduction live</h2>
+      <div class="hint">Optionnel. Utile pour une réunion mixte anglais/français : chaque ligne finale est traduite automatiquement et affichée en dessous, en direct, en relecture et dans l'historique.</div>
+      <label style="display:flex; align-items:center; gap:8px; color:var(--text);">
+        <input type="checkbox" id="translateEnabled" style="width:auto;" />
+        Traduire automatiquement chaque ligne (EN⇄FR)
+      </label>
+    </div>
+
+    <div class="panel">
+      <h2>Synchronisation Google Drive</h2>
+      <div class="hint">Optionnel — laisse les deux champs vides pour rester 100% local comme avant. Réutilise le même script Apps Script que l'appli mobile : glossaire et comptes-rendus de réunion partagés entre les deux.</div>
+      <div class="row">
+        <div>
+          <label>URL du script Drive</label>
+          <input type="text" id="driveUrl" placeholder="https://script.google.com/macros/s/.../exec" />
+        </div>
+        <div>
+          <label>Jeton Drive</label>
+          <input type="password" id="driveToken" placeholder="token" />
+        </div>
+      </div>
+      <div class="controls">
+        <button class="secondary small" id="driveSyncBtn">Synchroniser maintenant</button>
+      </div>
+      <div class="hint" id="driveSyncStatus"></div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -452,8 +458,10 @@
   const addActionBtn = $('addActionBtn');
   const tabMeetingBtn = $('tabMeetingBtn');
   const tabHistoryBtn = $('tabHistoryBtn');
+  const tabSettingsBtn = $('tabSettingsBtn');
   const tabMeeting = $('tabMeeting');
   const tabHistory = $('tabHistory');
+  const tabSettings = $('tabSettings');
   const historyListEl = $('historyList');
   const historyStatsEl = $('historyStats');
   const keywordChipsEl = $('keywordChips');
@@ -811,15 +819,15 @@
   $('backTo2Btn').addEventListener('click', () => showStep(2));
 
   // ---------------- Tabs ----------------
-  tabMeetingBtn.addEventListener('click', () => {
-    tabMeetingBtn.classList.add('active'); tabHistoryBtn.classList.remove('active');
-    tabMeeting.classList.remove('hidden'); tabHistory.classList.add('hidden');
-  });
-  tabHistoryBtn.addEventListener('click', () => {
-    tabHistoryBtn.classList.add('active'); tabMeetingBtn.classList.remove('active');
-    tabHistory.classList.remove('hidden'); tabMeeting.classList.add('hidden');
-    renderHistory();
-  });
+  const TAB_BUTTONS = [tabMeetingBtn, tabHistoryBtn, tabSettingsBtn];
+  const TAB_PANELS = [tabMeeting, tabHistory, tabSettings];
+  function showTab(activeBtn, activePanel) {
+    TAB_BUTTONS.forEach((b) => b.classList.toggle('active', b === activeBtn));
+    TAB_PANELS.forEach((p) => p.classList.toggle('hidden', p !== activePanel));
+  }
+  tabMeetingBtn.addEventListener('click', () => showTab(tabMeetingBtn, tabMeeting));
+  tabHistoryBtn.addEventListener('click', () => { showTab(tabHistoryBtn, tabHistory); renderHistory(); });
+  tabSettingsBtn.addEventListener('click', () => showTab(tabSettingsBtn, tabSettings));
 
   function setStatus(msg, kind) {
     statusEl.textContent = msg;
