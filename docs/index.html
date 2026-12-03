@@ -19,6 +19,10 @@
     --err: #ff6b6b;
     --input-bg: #0f1115;
     --selected-bg: #142038;
+    --item-bg: #241a3d;
+    --item-text: #e6e8ec;
+    --badge-ok-bg: #12331f;
+    --badge-warn-bg: #332a12;
   }
   html[data-theme="light"] {
     --input-bg: #eef0f4;
@@ -30,6 +34,10 @@
     --muted: #5a6273;
     --souffleur-bg: #f1ecff;
     --souffleur-border: #c9b8ff;
+    --item-bg: #ffffff;
+    --item-text: #1b1e24;
+    --badge-ok-bg: #d8f5e3;
+    --badge-warn-bg: #fbe8cf;
   }
   * { box-sizing: border-box; }
   body {
@@ -122,7 +130,8 @@
   }
   .souffleur-panel h2 { color: var(--souffleur); }
   #suggestions .item {
-    background: #241a3d;
+    background: var(--item-bg);
+    color: var(--item-text);
     border: 1px solid var(--souffleur-border);
     border-left: 3px solid var(--souffleur);
     border-radius: 6px;
@@ -131,11 +140,13 @@
     font-size: 14px;
   }
   #suggestions .q { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  #suggestions .a-short { font-weight: 600; }
+  #suggestions .a-long { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--souffleur-border); color: var(--item-text); }
   .controls { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
   .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
   .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--border); color: var(--muted); margin-left: 8px; }
-  .badge.ok { background: #12331f; color: var(--ok); }
-  .badge.warn { background: #332a12; color: var(--warn); }
+  .badge.ok { background: var(--badge-ok-bg); color: var(--ok); }
+  .badge.warn { background: var(--badge-warn-bg); color: var(--warn); }
   .cards { display: flex; gap: 10px; flex-wrap: wrap; }
   #topicCards .card { flex: 1 1 220px; cursor: pointer; }
   .card {
@@ -1160,9 +1171,23 @@
         if (groqKey) answer = await askGroq(groqKey, prompt);
         if (!answer && geminiKey) answer = await askGemini(geminiKey, prompt);
         if (answer) {
-          const uncertain = answer.trim().length < 20 || UNCERTAIN_RE.test(answer);
-          answerEl.innerHTML = escapeHtml(answer) + (uncertain ? ' <span class="badge warn">incertain</span>' : '');
-          pushQaHistory(trigger, answer);
+          const { short, long } = splitShortLong(answer);
+          const uncertain = short.length < 20 || UNCERTAIN_RE.test(short);
+          answerEl.innerHTML =
+            '<div class="a-short">' + escapeHtml(short) + (uncertain ? ' <span class="badge warn">incertain</span>' : '') + '</div>' +
+            (long
+              ? '<button class="secondary small" data-act="toggle-detail" type="button" style="margin-top:6px;">Voir plus de détails</button>' +
+                '<div class="a-long hidden">' + escapeHtml(long) + '</div>'
+              : '');
+          const toggleBtn = answerEl.querySelector('[data-act="toggle-detail"]');
+          if (toggleBtn) {
+            toggleBtn.addEventListener('click', () => {
+              const longEl = answerEl.querySelector('.a-long');
+              const nowHidden = longEl.classList.toggle('hidden');
+              toggleBtn.textContent = nowHidden ? 'Voir plus de détails' : 'Voir moins';
+            });
+          }
+          pushQaHistory(trigger, short + (long ? '\n' + long : ''));
         } else {
           answerEl.textContent = 'Aucune suggestion (renseigne une clé Groq ou Gemini).';
         }
@@ -1173,7 +1198,10 @@
     }
 
     card.querySelector('[data-act="copy"]').addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(answerEl.textContent); } catch (e) {}
+      const shortEl = answerEl.querySelector('.a-short');
+      const longEl = answerEl.querySelector('.a-long');
+      const text = shortEl ? (shortEl.textContent + (longEl ? '\n\n' + longEl.textContent : '')) : answerEl.textContent;
+      try { await navigator.clipboard.writeText(text); } catch (e) {}
     });
     card.querySelector('[data-act="retry"]').addEventListener('click', () => generate());
     card.querySelector('[data-act="reformulate"]').addEventListener('click', () =>
@@ -1182,12 +1210,25 @@
     await generate();
   }
 
+  const DETAIL_SEP = '---DETAIL---';
   function buildPrompt(context, recent, question) {
-    return 'Tu es un assistant discret qui souffle une réponse courte et directe à donner en réunion.\n' +
+    return 'Tu es un assistant discret qui souffle une réponse à donner en réunion.\n' +
       (context ? ('Notes de préparation de l\'utilisateur :\n' + context + '\n\n') : '') +
       'Extrait récent de la discussion :\n' + recent + '\n\n' +
       'Point à traiter : ' + question + '\n\n' +
-      'Donne une réponse courte (2-4 phrases max), concrète, que l\'utilisateur peut dire telle quelle.';
+      'Réponds en deux parties, séparées EXACTEMENT par la ligne "' + DETAIL_SEP + '" :\n' +
+      '1) Une réponse courte (1-2 phrases max), concrète, que l\'utilisateur peut dire telle quelle.\n' +
+      '2) Après le séparateur, une version plus détaillée (4-6 phrases) avec plus de contexte/nuances.';
+  }
+  // Sépare la réponse de l'IA en {short, long} selon le séparateur demandé
+  // dans le prompt ; si l'IA ne l'a pas respecté, tout va dans "short".
+  function splitShortLong(answer) {
+    const idx = answer.indexOf(DETAIL_SEP);
+    if (idx === -1) return { short: answer.trim(), long: '' };
+    return {
+      short: answer.slice(0, idx).trim(),
+      long: answer.slice(idx + DETAIL_SEP.length).trim(),
+    };
   }
 
   async function askGroq(key, prompt) {
