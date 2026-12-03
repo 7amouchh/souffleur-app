@@ -905,6 +905,24 @@
   function saveGlossary() {
     try { localStorage.setItem('souffleur_web_glossary', JSON.stringify(glossary)); } catch (e) {}
   }
+  // Noms propres du contexte Daijour, pré-ajoutés au glossaire au démarrage
+  // (jamais d'écrasement d'une entrée déjà présente ou modifiée par l'utilisateur).
+  const SEED_GLOSSARY = [
+    { term: 'Frédéric Treussard', def: "manager de mission de Mohamed, demandeur de la préconisation IA/chatbots" },
+    { term: 'Mohssine Amhachi', def: "collègue de Mohamed, hebdo régulier (discussion « Hebdo Mohssine / Mohamed »)" },
+  ];
+  function mergeGlossary(entries) {
+    const known = new Set(glossary.map((g) => g.term.toLowerCase()));
+    let added = 0;
+    entries.forEach((e) => {
+      if (known.has(e.term.toLowerCase())) return;
+      glossary.push({ term: e.term, def: e.def || '' });
+      known.add(e.term.toLowerCase());
+      added++;
+    });
+    if (added) { saveGlossary(); renderGlossary(); }
+    return added;
+  }
   function renderGlossary() {
     glossaryListEl.innerHTML = '';
     glossary.forEach((g, i) => {
@@ -2305,6 +2323,7 @@
 
   loadConfig();
   mergeDaijourDiscussions(SEED_DAIJOUR_DISCUSSIONS);
+  mergeGlossary(SEED_GLOSSARY);
   showStep(1);
   // Synchronise automatiquement au chargement si Drive est déjà configuré,
   // pour que le glossaire soit prêt sans clic manuel à chaque session.
