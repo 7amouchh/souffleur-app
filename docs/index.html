@@ -602,6 +602,18 @@
     'NewCo / Mosaïque',
   ];
 
+  // Correspondance souple entre le sujet d'une réunion passée et le sujet
+  // choisi : ignore la casse/les espaces, et accepte une inclusion partielle
+  // (utile si le texte a été légèrement modifié après le choix de la carte,
+  // ou si la réunion a été enregistrée avant l'ajout de cette fonctionnalité
+  // et n'a donc pas forcément type === 'daijour').
+  function subjectMatchesTopic(mTopic, subject) {
+    if (!mTopic || !subject) return false;
+    const a = mTopic.trim().toLowerCase();
+    const b = subject.trim().toLowerCase();
+    return a === b || a.includes(b) || b.includes(a);
+  }
+
   function renderTopicCards() {
     topicCardsEl.innerHTML = '';
     DAIJOUR_TOPICS.forEach((t) => {
@@ -622,7 +634,7 @@
   // précédentes déjà tenues sur exactement ce même sujet, pour qu'il voie
   // d'un coup d'œil ce qui existe déjà avant de démarrer.
   function renderSubjectHistory(topic) {
-    const hist = loadHistory().filter((m) => m.type === 'daijour' && m.topic === topic);
+    const hist = loadHistory().filter((m) => subjectMatchesTopic(m.topic, topic));
     subjectHistoryWrap.classList.remove('hidden'); // toujours visible, pour confirmer que ça fonctionne
     subjectHistoryListEl.innerHTML = '';
     if (!hist.length) {
@@ -807,7 +819,7 @@
   // partir du glossaire/base générale.
   function getDaijourSubjectContext(topic) {
     if (!topic) return '';
-    const hist = loadHistory().filter((m) => m.type === 'daijour' && m.topic === topic);
+    const hist = loadHistory().filter((m) => subjectMatchesTopic(m.topic, topic));
     if (!hist.length) return '';
     const budget = CTX_PART_BUDGET;
     let text = '';
