@@ -449,8 +449,25 @@
       </div>
       <div class="hint" id="driveSyncStatus"></div>
     </div>
+
+    <div class="panel">
+      <h2>Audio des réunions sur Drive (optionnel)</h2>
+      <div class="hint">
+        Le script Apps Script ci-dessus ne sait transporter que du texte, pas de fichiers audio. Pour envoyer vraiment le fichier audio (écoutable directement depuis Drive), il faut une connexion séparée en OAuth Google — à configurer une seule fois :<br><br>
+        1. Sur <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a>, active l'API "Google Drive API" pour un projet.<br>
+        2. Crée un identifiant "OAuth 2.0 Client ID" de type "Application Web", avec comme origine JavaScript autorisée l'adresse de cette app (<code>https://7amouchh.github.io</code>).<br>
+        3. Colle le "Client ID" obtenu ci-dessous (ce n'est pas un secret, contrairement au jeton Drive : il peut rester visible sans risque).
+      </div>
+      <label>Client ID OAuth Google</label>
+      <input type="text" id="driveOauthClientId" placeholder="xxxxxxxx.apps.googleusercontent.com" />
+      <div class="controls">
+        <button class="secondary small" id="driveOauthConnectBtn" type="button">🔗 Connecter Google Drive (audio)</button>
+      </div>
+      <div class="hint" id="driveOauthStatus">Non connecté.</div>
+    </div>
   </div>
 </div>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 
 <script>
 (function () {
@@ -518,6 +535,9 @@
   const driveTokenEl = $('driveToken');
   const driveSyncBtn = $('driveSyncBtn');
   const driveSyncStatusEl = $('driveSyncStatus');
+  const driveOauthClientIdEl = $('driveOauthClientId');
+  const driveOauthConnectBtn = $('driveOauthConnectBtn');
+  const driveOauthStatusEl = $('driveOauthStatus');
 
   // ---------------- Thème clair / sombre ----------------
   function applyTheme(theme) {
@@ -593,6 +613,7 @@
         translateEnabledLiveEl.checked = !!cfg.translateEnabled;
         driveUrlEl.value = cfg.driveUrl || '';
         driveTokenEl.value = cfg.driveToken || '';
+        driveOauthClientIdEl.value = cfg.driveOauthClientId || '';
       }
     } catch (e) { /* ignore */ }
     try {
@@ -621,10 +642,11 @@
         translateEnabled: translateEnabledEl.checked,
         driveUrl: driveUrlEl.value,
         driveToken: driveTokenEl.value,
+        driveOauthClientId: driveOauthClientIdEl.value,
       }));
     } catch (e) { /* ignore */ }
   }
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, translateEnabledEl, driveUrlEl, driveTokenEl]
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, translateEnabledEl, driveUrlEl, driveTokenEl, driveOauthClientIdEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   // Les deux cases "traduire en direct" (Réglages + vue live) pilotent le même réglage.
   translateEnabledEl.addEventListener('change', () => { translateEnabledLiveEl.checked = translateEnabledEl.checked; });
@@ -776,6 +798,87 @@
       if (!ok) throw new Error('tranche ' + (i + 1) + '/' + chunks.length + ' : ' + lastErr.message);
     }
   }
+
+  // ---------------- Audio réel sur Drive (OAuth Google, séparé) ----------------
+  // La passerelle Apps Script ci-dessus ne transporte que du texte. Pour un
+  // vrai fichier audio écoutable depuis Drive, on utilise directement
+  // l'API Drive avec un token OAuth obtenu via Google Identity Services
+  // (scope drive.file : l'appli ne peut voir que les fichiers qu'elle crée).
+  let driveTokenClient = null;
+  let driveAccessToken = null;
+  let driveAccessTokenExpiry = 0;
+
+  function requestDriveAccessToken(interactive) {
+    return new Promise((resolve, reject) => {
+      const clientId = driveOauthClientIdEl.value.trim();
+      if (!clientId) { reject(new Error('Client ID OAuth non configuré')); return; }
+      if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
+        reject(new Error('Script Google pas encore chargé, réessaie dans quelques secondes'));
+        return;
+      }
+      if (!driveTokenClient || driveTokenClient.__clientId !== clientId) {
+        driveTokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: clientId,
+          scope: 'https://www.googleapis.com/auth/drive.file',
+          callback: () => {}, // remplacé à chaque appel ci-dessous
+        });
+        driveTokenClient.__clientId = clientId;
+      }
+      driveTokenClient.callback = (resp) => {
+        if (resp && resp.access_token) {
+          driveAccessToken = resp.access_token;
+          driveAccessTokenExpiry = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
+          resolve(driveAccessToken);
+        } else {
+          reject(new Error((resp && resp.error) || 'autorisation refusée'));
+        }
+      };
+      driveTokenClient.error_callback = (err) => reject(new Error((err && err.message) || 'erreur OAuth'));
+      driveTokenClient.requestAccessToken(interactive ? {} : { prompt: '' });
+    });
+  }
+
+  driveOauthConnectBtn.addEventListener('click', async () => {
+    driveOauthStatusEl.textContent = 'Connexion en cours (une fenêtre Google va s\'ouvrir)...';
+    try {
+      await requestDriveAccessToken(true);
+      driveOauthStatusEl.textContent = '✅ Connecté. Les prochains enregistrements seront envoyés sur Drive.';
+      saveConfig();
+    } catch (e) {
+      driveOauthStatusEl.textContent = 'Échec de connexion : ' + e.message;
+    }
+  });
+
+  async function getDriveAccessTokenSilent() {
+    if (driveAccessToken && Date.now() < driveAccessTokenExpiry) return driveAccessToken;
+    return requestDriveAccessToken(false);
+  }
+
+  // Upload binaire direct vers l'API Drive (multipart/related), pour obtenir
+  // un vrai fichier audio lisible depuis Drive (contrairement au texte
+  // chunké de la passerelle Apps Script).
+  async function uploadAudioBlobToDrive(name, blob) {
+    if (!driveOauthClientIdEl.value.trim()) return { skipped: true };
+    let token;
+    try {
+      token = await getDriveAccessTokenSilent();
+    } catch (e) {
+      return { skipped: true, reason: e.message };
+    }
+    const metadata = { name, mimeType: blob.type || 'audio/webm' };
+    const boundary = 'souffleur-' + Date.now();
+    const metaPart = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
+      JSON.stringify(metadata) + '\r\n--' + boundary + '\r\nContent-Type: ' + (blob.type || 'audio/webm') + '\r\n\r\n';
+    const body = new Blob([metaPart, blob, '\r\n--' + boundary + '--']);
+    const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'multipart/related; boundary=' + boundary },
+      body,
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  }
+
   async function fetchFromDrive() {
     const cfg = driveConfig();
     if (!cfg) throw new Error('Renseigne l\'URL et le jeton du script Drive.');
@@ -1658,13 +1761,26 @@
     saveMeetingToHistory(entry);
     if (currentAudioBlob) saveAudioRecording(entry.id, currentAudioBlob);
 
+    const baseName = 'reunion-' + entry.date.slice(0, 10) + '-' +
+      entry.topic.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+
     if (driveConfig()) {
-      const fileName = 'reunion-' + entry.date.slice(0, 10) + '-' +
-        entry.topic.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) + '.md';
-      uploadTextToDrive(fileName, claudeExportText()).then(() => {
-        driveSyncStatusEl.textContent = 'Réunion envoyée sur Drive (' + fileName + ').';
+      uploadTextToDrive(baseName + '.md', claudeExportText()).then(() => {
+        driveSyncStatusEl.textContent = 'Réunion envoyée sur Drive (' + baseName + '.md).';
       }).catch((e) => {
         driveSyncStatusEl.textContent = 'Échec de l\'envoi de la réunion sur Drive : ' + e.message;
+      });
+    }
+
+    if (currentAudioBlob && driveOauthClientIdEl.value.trim()) {
+      const audioToSend = currentAudioBlob;
+      driveOauthStatusEl.textContent = 'Envoi de l\'audio sur Drive...';
+      uploadAudioBlobToDrive(baseName + '.webm', audioToSend).then((res) => {
+        driveOauthStatusEl.textContent = res.skipped
+          ? 'Audio non envoyé (reconnecte-toi : ' + (res.reason || 'session expirée') + ').'
+          : '✅ Audio envoyé sur Drive (' + baseName + '.webm).';
+      }).catch((e) => {
+        driveOauthStatusEl.textContent = 'Échec de l\'envoi audio sur Drive : ' + e.message;
       });
     }
 
