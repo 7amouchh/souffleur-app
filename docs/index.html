@@ -260,9 +260,10 @@
 
           <div id="discussionsWrap" class="hidden" style="margin-top:14px;">
             <label>2. Discussion liée à ce sujet</label>
+            <div class="hint">Se remplit automatiquement depuis ton Drive (Daijour &gt; Discussions &gt; &lt;sujet&gt;) à chaque synchro. Tu peux aussi en ajouter une ici à la main si besoin.</div>
             <div class="cards" id="discussionCards"></div>
             <div class="row" style="margin-top:6px;">
-              <input type="text" id="newDiscussionInput" placeholder="Nouvelle discussion pour ce sujet, ex : Réunion hebdomadaire de Frédéric" />
+              <input type="text" id="newDiscussionInput" placeholder="Ajouter une discussion manuellement, ex : Réunion hebdomadaire de Frédéric" />
               <button class="secondary small" id="addDiscussionBtn" type="button">+ Ajouter</button>
             </div>
           </div>
@@ -1065,6 +1066,51 @@
   }
   const GLOSSARY_DRIVE_FILE = 'glossaire-souffleur.md';
   const DICT_DRIVE_FILE = 'dictionnaire-personnel-souffleur.md';
+
+  // Déduit automatiquement les discussions Daijour depuis l'arborescence
+  // Drive : un sous-dossier "Discussions/<Sujet>/<fichier>" = une discussion
+  // liée à ce sujet. Mohamed n'a pas besoin de les taper lui-même dans
+  // l'app : il les range dans Drive, l'app les affiche.
+  function extractDaijourDiscussionsFromDrive(files) {
+    const found = [];
+    files.forEach((f) => {
+      const path = f.path || '';
+      const idx = path.indexOf('Discussions/');
+      if (idx === -1) return;
+      const rest = path.slice(idx + 'Discussions/'.length);
+      const parts = rest.split('/').filter(Boolean);
+      if (parts.length < 2) return; // fichier directement dans Discussions/, sans sous-dossier sujet
+      const folderSubject = parts[0].trim();
+      let fileName = parts[parts.length - 1].replace(/\.[^.]+$/, '');
+      fileName = fileName.replace(/^\d{4}-\d{2}-\d{2}\s*-\s*/, '').trim();
+      if (!fileName) return;
+      const subject = DAIJOUR_TOPICS.find((t) => t.trim().toLowerCase() === folderSubject.toLowerCase()) || folderSubject;
+      found.push({ subject, name: fileName });
+    });
+    return found;
+  }
+  function syncDaijourDiscussionsFromDrive(files) {
+    const foundDiscussions = extractDaijourDiscussionsFromDrive(files);
+    const existingKeys = new Set(daijourDiscussions.map((d) => d.subject + '|||' + d.name.toLowerCase()));
+    let added = 0;
+    foundDiscussions.forEach((fd) => {
+      const key = fd.subject + '|||' + fd.name.toLowerCase();
+      if (existingKeys.has(key)) return;
+      daijourDiscussions.push({ id: 'disc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), name: fd.name, subject: fd.subject });
+      existingKeys.add(key);
+      added++;
+    });
+    if (added) {
+      saveDaijourDiscussions();
+      // Si l'utilisateur est justement en train de regarder les discussions
+      // d'un sujet, on rafraîchit la liste affichée tout de suite.
+      if (selectedDaijourSubject && !discussionsWrap.classList.contains('hidden')) {
+        renderDiscussionCards(selectedDaijourSubject);
+      }
+    }
+    return added;
+  }
+
   async function performDriveSync() {
     driveSyncBtn.disabled = true;
     driveSyncStatusEl.textContent = 'Synchronisation...';
@@ -1072,6 +1118,7 @@
       const data = await fetchFromDrive();
       const base = data.base || [];
       const fresh = data.fresh || [];
+      const discussionsAdded = syncDaijourDiscussionsFromDrive(fresh.concat(base));
       // Budget de caractères pour la base de connaissance Drive : sans ça,
       // un dossier contenant beaucoup de fichiers (ex. d'anciens comptes-
       // rendus de réunion) peut faire exploser la taille du prompt envoyé à
@@ -1107,7 +1154,8 @@
       saveConfig();
       driveSyncStatusEl.textContent = 'Synchronisé le ' + new Date().toLocaleString('fr-FR') +
         ' — ' + base.length + ' fichier(s) de base, ' + fresh.length + ' nouveau(x)' +
-        (skipped ? ' (' + skipped + ' fichier(s) ignoré(s), base de connaissance déjà pleine)' : '') + '.';
+        (skipped ? ' (' + skipped + ' fichier(s) ignoré(s), base de connaissance déjà pleine)' : '') +
+        (discussionsAdded ? ' — ' + discussionsAdded + ' nouvelle(s) discussion(s) Daijour détectée(s) dans Drive' : '') + '.';
     } catch (e) {
       driveSyncStatusEl.textContent = 'Erreur de synchronisation : ' + e.message;
     }
