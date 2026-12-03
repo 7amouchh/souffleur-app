@@ -42,41 +42,57 @@
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     background: var(--bg);
     color: var(--text);
+    -webkit-font-smoothing: antialiased;
   }
   .wrap { max-width: 1100px; margin: 0 auto; padding: 24px 16px 80px; }
-  h1 { font-size: 20px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
-  h1 .logo { color: var(--souffleur); }
+  h1 {
+    font-size: 22px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px;
+    letter-spacing: -.01em;
+  }
+  h1 .logo {
+    background: linear-gradient(135deg, var(--souffleur), var(--accent));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
   h3 { font-size: 15px; margin: 0 0 8px; }
   .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
-  .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 4px; width: fit-content; }
   .tabs button {
-    background: var(--panel); color: var(--muted); border: 1px solid var(--border);
-    border-radius: 8px 8px 0 0; padding: 8px 16px; font-size: 13px; font-weight: 600;
+    background: transparent; color: var(--muted); border: none;
+    border-radius: 7px; padding: 8px 16px; font-size: 13px; font-weight: 600;
+    transition: background .15s ease, color .15s ease;
   }
-  .tabs button.active { color: var(--text); border-bottom: 2px solid var(--accent); }
+  .tabs button:hover { color: var(--text); }
+  .tabs button.active { color: #fff; background: var(--accent); }
   .panel {
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 16px;
+    border-radius: 12px;
+    padding: 18px;
     margin-bottom: 16px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.08);
+    transition: border-color .15s ease;
   }
   .panel h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .step-indicator { display: flex; gap: 8px; margin-bottom: 16px; font-size: 12px; color: var(--muted); }
-  .step-indicator span { padding: 4px 10px; border-radius: 12px; border: 1px solid var(--border); }
-  .step-indicator span.active { color: var(--text); border-color: var(--accent); background: var(--selected-bg); }
+  .step-indicator span { padding: 4px 10px; border-radius: 12px; border: 1px solid var(--border); transition: all .15s ease; }
+  .step-indicator span.active { color: #fff; border-color: var(--accent); background: var(--accent); }
   label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
-  input[type=text], input[type=password], textarea {
+  input[type=text], input[type=password], textarea, select {
     width: 100%;
     background: var(--input-bg);
     border: 1px solid var(--border);
     color: var(--text);
-    border-radius: 6px;
-    padding: 8px 10px;
+    border-radius: 7px;
+    padding: 9px 11px;
     font-size: 14px;
+    font-family: inherit;
+    transition: border-color .15s ease;
+  }
+  input[type=text]:focus, input[type=password]:focus, textarea:focus, select:focus {
+    outline: none; border-color: var(--accent);
   }
   textarea { min-height: 70px; resize: vertical; font-family: inherit; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -90,8 +106,12 @@
     font-size: 14px;
     font-weight: 600;
     cursor: pointer;
+    transition: filter .15s ease, transform .1s ease;
   }
+  button:hover:not(:disabled) { filter: brightness(1.08); }
+  button:active:not(:disabled) { transform: scale(.98); }
   button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  button.secondary:hover:not(:disabled) { border-color: var(--accent); filter: none; }
   button.danger-active { background: var(--err); border-color: var(--err); color: #fff; }
   button.danger { background: transparent; border: 1px solid #5c2626; color: var(--err); }
   button.small { padding: 5px 10px; font-size: 12px; }
@@ -295,7 +315,7 @@
             <input type="checkbox" id="translateEnabledLive" style="width:auto;" />
             🌐 Traduire en direct
           </label>
-          <select id="meetingLanguageLive" class="secondary small" style="width:auto;">
+          <select id="meetingLanguageLive" style="width:auto; padding:5px 8px; font-size:12px;">
             <option value="multi">🌍 Langue : Auto</option>
             <option value="fr">🇫🇷 Langue : Français</option>
             <option value="en">🇬🇧 Langue : English</option>
