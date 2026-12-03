@@ -257,6 +257,10 @@
         <div id="topicListWrap" class="hidden">
           <label>Sujet suivi par le projet Daijour</label>
           <div class="cards" id="topicCards"></div>
+          <div id="subjectHistoryWrap" class="hidden" style="margin-top:12px;">
+            <label>Discussions précédentes sur ce sujet</label>
+            <div id="subjectHistoryList"></div>
+          </div>
         </div>
         <label>Sujet / titre</label>
         <input type="text" id="topicInput" placeholder="Ex : Point archi du jeudi" />
@@ -493,6 +497,8 @@
   const topicInput = $('topicInput');
   const topicListWrap = $('topicListWrap');
   const topicCardsEl = $('topicCards');
+  const subjectHistoryWrap = $('subjectHistoryWrap');
+  const subjectHistoryListEl = $('subjectHistoryList');
   const cardDaijour = $('cardDaijour');
   const cardStandard = $('cardStandard');
   const startBtn = $('startBtn');
@@ -606,8 +612,35 @@
         topicInput.value = t;
         topicCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
         card.classList.add('selected');
+        renderSubjectHistory(t);
       });
       topicCardsEl.appendChild(card);
+    });
+  }
+
+  // Liste, sous les cartes de sujet, toutes les discussions (réunions)
+  // précédentes déjà tenues sur exactement ce même sujet, pour qu'il voie
+  // d'un coup d'œil ce qui existe déjà avant de démarrer.
+  function renderSubjectHistory(topic) {
+    const hist = loadHistory().filter((m) => m.type === 'daijour' && m.topic === topic);
+    if (!hist.length) {
+      subjectHistoryWrap.classList.add('hidden');
+      subjectHistoryListEl.innerHTML = '';
+      return;
+    }
+    subjectHistoryWrap.classList.remove('hidden');
+    subjectHistoryListEl.innerHTML = '';
+    hist.forEach((m) => {
+      const row = document.createElement('div');
+      row.className = 'history-item';
+      const d = new Date(m.date).toLocaleDateString('fr-FR');
+      const snippet = (m.summary && m.summary.trim())
+        || (m.correctedText && m.correctedText.trim())
+        || (m.lines || []).map((l) => l.text).join(' ');
+      row.innerHTML =
+        '<div class="title">' + escapeHtml(d) + '</div>' +
+        '<div class="meta">' + escapeHtml((snippet || '').slice(0, 160)) + ((snippet || '').length > 160 ? '…' : '') + '</div>';
+      subjectHistoryListEl.appendChild(row);
     });
   }
   renderTopicCards();
