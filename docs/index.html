@@ -1000,6 +1000,32 @@
     return QUESTION_STARTERS.test(t);
   }
 
+  // ---------------- Mémoire inter-réunions du souffleur ----------------
+  function normalizeQ(s) {
+    return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 3);
+  }
+  function findSimilarPast(question) {
+    const words = new Set(normalizeQ(question));
+    if (words.size === 0 || qaHistory.length === 0) return null;
+    let best = null, bestScore = 0;
+    qaHistory.forEach((qa) => {
+      const qWords = new Set(normalizeQ(qa.question));
+      if (qWords.size === 0) return;
+      const inter = [...words].filter((w) => qWords.has(w)).length;
+      const union = new Set([...words, ...qWords]).size;
+      const score = union ? inter / union : 0;
+      if (score > bestScore) { bestScore = score; best = qa; }
+    });
+    return bestScore >= 0.5 ? best : null;
+  }
+  function pushQaHistory(question, answer) {
+    qaHistory.unshift({ question, answer, date: new Date().toISOString() });
+    if (qaHistory.length > 200) qaHistory.length = 200;
+    try { localStorage.setItem('souffleur_web_qa_history', JSON.stringify(qaHistory)); } catch (e) {}
+  }
+  const UNCERTAIN_RE = /\bje ne sais pas\b|\bincertain\b|\bpas s[uû]r\b|\bdifficile à dire\b|\bje n'ai pas assez d'information\b/i;
+
   async function maybeSuggest(trigger, label, isKeyword) {
     const now = Date.now();
     if (isKeyword) {
@@ -1010,24 +1036,57 @@
       lastSuggestionAt = now;
     }
 
+    const similar = findSimilarPast(trigger);
     const card = document.createElement('div');
     card.className = 'item';
-    card.innerHTML = '<div class="q">' + escapeHtml(label) + ' : "' + escapeHtml(trigger) + '"</div><div class="a">Génération en cours...</div>';
+    card.innerHTML =
+      '<div class="q">' + escapeHtml(label) + ' : "' + escapeHtml(trigger) + '"</div>' +
+      (similar
+        ? '<div class="hint">Question similaire posée le ' + new Date(similar.date).toLocaleDateString('fr-FR') +
+          ' — réponse donnée alors : « ' + escapeHtml(similar.answer.slice(0, 140)) + (similar.answer.length > 140 ? '…' : '') + ' »</div>'
+        : '') +
+      '<div class="a">Génération en cours...</div>' +
+      '<div class="controls item-actions hidden">' +
+        '<button class="secondary small" data-act="copy">📋 Copier</button>' +
+        '<button class="secondary small" data-act="retry">🔄 Relancer</button>' +
+        '<button class="secondary small" data-act="reformulate">✏️ Reformuler</button>' +
+      '</div>';
     suggestionsEl.prepend(card);
     const answerEl = card.querySelector('.a');
+    const actionsEl = card.querySelector('.item-actions');
 
-    const context = fullAiContext();
-    const groqKey = groqKeyEl.value.trim();
-    const geminiKey = geminiKeyEl.value.trim();
-
-    try {
-      let answer = null;
-      if (groqKey) answer = await askGroq(groqKey, buildPrompt(context, recentText, trigger));
-      if (!answer && geminiKey) answer = await askGemini(geminiKey, buildPrompt(context, recentText, trigger));
-      answerEl.textContent = answer || 'Aucune suggestion (renseigne une clé Groq ou Gemini).';
-    } catch (e) {
-      answerEl.textContent = 'Erreur lors de la génération : ' + e.message;
+    async function generate(extraInstruction) {
+      answerEl.textContent = 'Génération en cours...';
+      actionsEl.classList.add('hidden');
+      const context = fullAiContext();
+      const groqKey = groqKeyEl.value.trim();
+      const geminiKey = geminiKeyEl.value.trim();
+      const prompt = buildPrompt(context, recentText, trigger) + (extraInstruction || '');
+      try {
+        let answer = null;
+        if (groqKey) answer = await askGroq(groqKey, prompt);
+        if (!answer && geminiKey) answer = await askGemini(geminiKey, prompt);
+        if (answer) {
+          const uncertain = answer.trim().length < 20 || UNCERTAIN_RE.test(answer);
+          answerEl.innerHTML = escapeHtml(answer) + (uncertain ? ' <span class="badge warn">incertain</span>' : '');
+          pushQaHistory(trigger, answer);
+        } else {
+          answerEl.textContent = 'Aucune suggestion (renseigne une clé Groq ou Gemini).';
+        }
+      } catch (e) {
+        answerEl.textContent = 'Erreur lors de la génération : ' + e.message;
+      }
+      actionsEl.classList.remove('hidden');
     }
+
+    card.querySelector('[data-act="copy"]').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(answerEl.textContent); } catch (e) {}
+    });
+    card.querySelector('[data-act="retry"]').addEventListener('click', () => generate());
+    card.querySelector('[data-act="reformulate"]').addEventListener('click', () =>
+      generate('\n\nReformule différemment ta réponse précédente, toujours courte et concrète.'));
+
+    await generate();
   }
 
   function buildPrompt(context, recent, question) {
