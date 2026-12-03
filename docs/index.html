@@ -623,13 +623,12 @@
   // d'un coup d'œil ce qui existe déjà avant de démarrer.
   function renderSubjectHistory(topic) {
     const hist = loadHistory().filter((m) => m.type === 'daijour' && m.topic === topic);
+    subjectHistoryWrap.classList.remove('hidden'); // toujours visible, pour confirmer que ça fonctionne
+    subjectHistoryListEl.innerHTML = '';
     if (!hist.length) {
-      subjectHistoryWrap.classList.add('hidden');
-      subjectHistoryListEl.innerHTML = '';
+      subjectHistoryListEl.innerHTML = '<div class="hint">Aucune réunion Daijour précédente sur ce sujet pour l\'instant (la liste se remplira après ta prochaine réunion sur "' + escapeHtml(topic) + '").</div>';
       return;
     }
-    subjectHistoryWrap.classList.remove('hidden');
-    subjectHistoryListEl.innerHTML = '';
     hist.forEach((m) => {
       const row = document.createElement('div');
       row.className = 'history-item';
