@@ -256,7 +256,7 @@
         <h2>Sujet de la réunion</h2>
         <div id="topicListWrap" class="hidden">
           <label>Discussion Daijour</label>
-          <div class="hint">Choisis directement la discussion — le(s) sujet(s) lié(s) s'affichent automatiquement sur chaque carte, pas besoin de les choisir en plus. Se remplit aussi automatiquement depuis ton Drive (Daijour &gt; Discussions &gt; &lt;sujet&gt;) à chaque synchro.</div>
+          <div class="hint">Choisis directement la discussion — le(s) sujet(s) lié(s) s'affichent sur chaque carte. Si la discussion touche plusieurs sujets (ex. un hebdo), tu choisis ensuite lequel concerne cette réunion précise. Se remplit aussi automatiquement depuis ton Drive (Daijour &gt; Discussions &gt; &lt;sujet&gt;) à chaque synchro.</div>
           <div class="cards" id="discussionCards"></div>
           <div class="row" style="margin-top:6px;">
             <input type="text" id="newDiscussionInput" placeholder="Nouvelle discussion, ex : Réunion hebdomadaire de Frédéric" />
@@ -266,6 +266,11 @@
           <div style="margin-top:4px;">
             <button class="secondary small" id="resetDiscussionsBtn" type="button">↺ Réinitialiser la liste des discussions</button>
             <span class="hint">À utiliser si une discussion affiche des sujets qui ne lui correspondent pas (données de test accumulées) — remet la cartographie de base, retire les ajouts manuels et ceux détectés via Drive.</span>
+          </div>
+
+          <div id="subjectPickWrap" class="hidden" style="margin-top:12px;">
+            <label>Cette discussion touche plusieurs sujets — lequel pour cette réunion ?</label>
+            <div class="cards" id="subjectPickCards"></div>
           </div>
 
           <div id="subjectHistoryWrap" class="hidden" style="margin-top:12px;">
@@ -509,6 +514,8 @@
   const topicListWrap = $('topicListWrap');
   const subjectHistoryWrap = $('subjectHistoryWrap');
   const subjectHistoryListEl = $('subjectHistoryList');
+  const subjectPickWrap = $('subjectPickWrap');
+  const subjectPickCardsEl = $('subjectPickCards');
   const discussionCardsEl = $('discussionCards');
   const newDiscussionInput = $('newDiscussionInput');
   const newDiscussionSubjectEl = $('newDiscussionSubject');
@@ -693,8 +700,31 @@
   // Liste à plat TOUTES les discussions (tous sujets confondus) : on choisit
   // directement la discussion, le ou les sujets liés sont juste affichés en
   // sous-titre de la carte et déduits automatiquement, pas une étape en plus.
+  // Quand une discussion touche plusieurs sujets à la fois (ex. un hebdo),
+  // on laisse l'utilisateur choisir lequel concerne CETTE réunion précise,
+  // au lieu de tous les garder en vrac.
+  function renderSubjectPickCards(subjects) {
+    subjectPickWrap.classList.remove('hidden');
+    subjectPickCardsEl.innerHTML = '';
+    subjects.forEach((s) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = '<h4>' + escapeHtml(s) + '</h4>';
+      card.addEventListener('click', () => {
+        selectedDaijourSubjects = [s];
+        subjectPickCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
+        card.classList.add('selected');
+      });
+      subjectPickCardsEl.appendChild(card);
+    });
+  }
+  function hideSubjectPick() {
+    subjectPickWrap.classList.add('hidden');
+    subjectPickCardsEl.innerHTML = '';
+  }
   function renderDiscussionCards() {
     discussionCardsEl.innerHTML = '';
+    hideSubjectPick();
     const list = allDaijourDiscussions();
     if (!list.length) {
       discussionCardsEl.innerHTML = '<div class="hint">Aucune discussion pour l\'instant — ajoute-la ci-dessous, ou synchronise ton Drive.</div>';
@@ -703,14 +733,23 @@
     list.forEach((item) => {
       const card = document.createElement('div');
       card.className = 'card';
-      const subjectsText = Array.from(item.subjects).join(' · ') || 'Sans sujet particulier';
+      const subjects = Array.from(item.subjects);
+      const subjectsText = subjects.join(' · ') || 'Sans sujet particulier';
       card.innerHTML = '<h4>' + escapeHtml(item.name) + '</h4><p>' + escapeHtml(subjectsText) + '</p>';
       card.addEventListener('click', () => {
         selectedDaijourDiscussion = item.name;
-        selectedDaijourSubjects = Array.from(item.subjects);
         topicInput.value = item.name;
         discussionCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
         card.classList.add('selected');
+        if (subjects.length > 1) {
+          // Plusieurs sujets possibles : on demande lequel s'applique ici,
+          // rien n'est choisi tant qu'il n'a pas cliqué.
+          selectedDaijourSubjects = [];
+          renderSubjectPickCards(subjects);
+        } else {
+          selectedDaijourSubjects = subjects;
+          hideSubjectPick();
+        }
         renderSubjectHistory(item.name);
       });
       discussionCardsEl.appendChild(card);
