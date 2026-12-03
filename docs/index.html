@@ -17,6 +17,19 @@
     --warn: #e8a33d;
     --ok: #3dd68c;
     --err: #ff6b6b;
+    --input-bg: #0f1115;
+    --selected-bg: #142038;
+  }
+  html[data-theme="light"] {
+    --input-bg: #eef0f4;
+    --selected-bg: #e3edff;
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --border: #dde1e8;
+    --text: #1b1e24;
+    --muted: #5a6273;
+    --souffleur-bg: #f1ecff;
+    --souffleur-border: #c9b8ff;
   }
   * { box-sizing: border-box; }
   body {
@@ -46,11 +59,11 @@
   .panel h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .step-indicator { display: flex; gap: 8px; margin-bottom: 16px; font-size: 12px; color: var(--muted); }
   .step-indicator span { padding: 4px 10px; border-radius: 12px; border: 1px solid var(--border); }
-  .step-indicator span.active { color: var(--text); border-color: var(--accent); background: #142038; }
+  .step-indicator span.active { color: var(--text); border-color: var(--accent); background: var(--selected-bg); }
   label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
   input[type=text], input[type=password], textarea {
     width: 100%;
-    background: #0f1115;
+    background: var(--input-bg);
     border: 1px solid var(--border);
     color: var(--text);
     border-radius: 6px;
@@ -91,16 +104,15 @@
   .tline .spk { font-weight: 700; margin-right: 6px; }
   .tline .spk.me { color: var(--accent); }
   .interim { color: var(--muted); font-style: italic; }
-  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-  .chip {
+  .spk-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .spk-chip {
     display: inline-flex; align-items: center; gap: 4px;
     padding: 4px 10px; border-radius: 999px; font-size: 13px; font-weight: 600;
-    background: var(--card2, #2a2a35); border: 1px solid var(--border, #444);
+    background: var(--input-bg); border: 1px solid var(--border);
   }
-  .chip.clickable { cursor: pointer; }
-  .chip.clickable:hover { border-color: var(--accent); }
-  .chip.me { color: var(--accent); border-color: var(--accent); }
-  .chip .edit-ic { opacity: .6; font-size: 11px; }
+  .spk-chip.clickable { cursor: pointer; }
+  .spk-chip.clickable:hover { border-color: var(--accent); }
+  .spk-chip.me { color: var(--accent); border-color: var(--accent); }
   .souffleur-panel {
     background: var(--souffleur-bg);
     border: 1px solid var(--souffleur-border);
@@ -127,14 +139,14 @@
   #topicCards .card { flex: 1 1 220px; cursor: pointer; }
   .card {
     flex: 1; border: 1px solid var(--border); border-radius: 8px; padding: 14px;
-    cursor: pointer; background: #0f1115;
+    cursor: pointer; background: var(--input-bg);
   }
-  .card.selected { border-color: var(--accent); background: #142038; }
+  .card.selected { border-color: var(--accent); background: var(--selected-bg); }
   .card h4 { margin: 0 0 4px; font-size: 14px; }
   .card p { margin: 0; font-size: 12px; color: var(--muted); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   .chip {
-    background: #0f1115; border: 1px solid var(--border); border-radius: 14px;
+    background: var(--input-bg); border: 1px solid var(--border); border-radius: 14px;
     padding: 4px 10px; font-size: 12px; display: flex; align-items: center; gap: 6px;
   }
   .chip button { background: none; border: none; color: var(--muted); padding: 0; font-size: 13px; cursor: pointer; }
@@ -156,12 +168,26 @@
   .hidden { display: none !important; }
   .action-row { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
   .action-row input[type=text] { flex: 1; }
+  .top-row { display: flex; justify-content: space-between; align-items: flex-start; }
+  #themeToggleBtn { white-space: nowrap; }
+  .stats-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .stat-tile {
+    background: var(--input-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 16px; min-width: 110px;
+  }
+  .stat-tile .n { font-size: 20px; font-weight: 700; }
+  .stat-tile .l { font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1><span class="logo">🗣️</span> Souffleur Web <span class="badge">v3</span></h1>
-  <div class="sub">Capture l'audio système de ce PC (partage d'écran) + ton micro sur 2 canaux séparés, transcrit en direct. Rien à installer.</div>
+  <div class="top-row">
+    <div>
+      <h1><span class="logo">🗣️</span> Souffleur Web <span class="badge">v3</span></h1>
+      <div class="sub">Capture l'audio système de ce PC (partage d'écran) + ton micro sur 2 canaux séparés, transcrit en direct. Rien à installer.</div>
+    </div>
+    <button class="secondary small" id="themeToggleBtn" type="button">☀️ Clair</button>
+  </div>
 
   <div class="tabs">
     <button id="tabMeetingBtn" class="active">Réunion</button>
@@ -259,7 +285,7 @@
         </div>
         <div class="status" id="liveStatus"></div>
         <div class="hint">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer.</div>
-        <div class="chips" id="speakersLegend"></div>
+        <div class="spk-chips" id="speakersLegend"></div>
       </div>
       <div class="live-grid">
         <div class="panel">
@@ -318,6 +344,7 @@
     <div class="panel">
       <h2>Réunions précédentes</h2>
       <div class="hint">Stocké uniquement dans ce navigateur, sur ce PC — pas synchronisé ailleurs pour l'instant.</div>
+      <div class="stats-row" id="historyStats"></div>
       <div id="historyList"><div class="hint">Aucune réunion enregistrée pour l'instant.</div></div>
     </div>
   </div>
@@ -359,11 +386,29 @@
   const tabMeeting = $('tabMeeting');
   const tabHistory = $('tabHistory');
   const historyListEl = $('historyList');
+  const historyStatsEl = $('historyStats');
   const keywordChipsEl = $('keywordChips');
   const newKeywordInput = $('newKeywordInput');
   const addKeywordBtn = $('addKeywordBtn');
   const downloadAudioLink = $('downloadAudioLink');
   const noAudioHint = $('noAudioHint');
+  const themeToggleBtn = $('themeToggleBtn');
+
+  // ---------------- Thème clair / sombre ----------------
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    themeToggleBtn.textContent = theme === 'light' ? '🌙 Sombre' : '☀️ Clair';
+  }
+  (function initTheme() {
+    let theme = 'dark';
+    try { theme = localStorage.getItem('souffleur_web_theme') || 'dark'; } catch (e) {}
+    applyTheme(theme);
+  })();
+  themeToggleBtn.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    applyTheme(next);
+    try { localStorage.setItem('souffleur_web_theme', next); } catch (e) {}
+  });
 
   const stepType = $('stepType'), stepTopic = $('stepTopic'), stepChecklist = $('stepChecklist');
   const stepDot1 = $('stepDot1'), stepDot2 = $('stepDot2'), stepDot3 = $('stepDot3');
@@ -559,7 +604,7 @@
     speakerNames[speakerKey] = name || undefined;
     if (!name) delete speakerNames[speakerKey];
     document.querySelectorAll('[data-spk-key="' + CSS.escape(speakerKey) + '"]').forEach((el) => {
-      el.textContent = labelFor(speakerKey) + (el.classList.contains('chip') ? ' ✎' : '');
+      el.textContent = labelFor(speakerKey) + (el.classList.contains('spk-chip') ? ' ✎' : '');
     });
   }
   // Légende toujours visible des intervenants détectés : ne dépend pas du
@@ -569,7 +614,7 @@
     if (seenSpeakers.has(speakerKey)) return;
     seenSpeakers.add(speakerKey);
     const chip = document.createElement('span');
-    chip.className = 'chip' + (speakerKey === 'me' ? ' me' : ' clickable');
+    chip.className = 'spk-chip' + (speakerKey === 'me' ? ' me' : ' clickable');
     chip.dataset.spkKey = speakerKey;
     chip.textContent = labelFor(speakerKey) + (speakerKey === 'me' ? '' : ' ✎');
     if (speakerKey !== 'me') {
@@ -1036,8 +1081,26 @@
     hist.unshift(entry);
     try { localStorage.setItem('souffleur_web_history', JSON.stringify(hist)); } catch (e) {}
   }
+  function renderHistoryStats(hist) {
+    const now = Date.now();
+    const weekMs = 7 * 24 * 3600 * 1000;
+    const thisWeek = hist.filter((m) => now - new Date(m.date).getTime() < weekMs).length;
+    const pendingActions = hist.reduce(
+      (acc, m) => acc + (m.actions || []).filter((a) => !a.done).length, 0
+    );
+    const tiles = [
+      [hist.length, 'réunions au total'],
+      [thisWeek, 'cette semaine'],
+      [pendingActions, 'actions en attente'],
+    ];
+    historyStatsEl.innerHTML = tiles.map(([n, l]) =>
+      '<div class="stat-tile"><div class="n">' + n + '</div><div class="l">' + l + '</div></div>'
+    ).join('');
+  }
+
   function renderHistory() {
     const hist = loadHistory();
+    renderHistoryStats(hist);
     if (hist.length === 0) {
       historyListEl.innerHTML = '<div class="hint">Aucune réunion enregistrée pour l\'instant.</div>';
       return;
