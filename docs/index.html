@@ -620,6 +620,45 @@
     'NewCo / Mosaïque',
   ];
 
+  // Pré-liste des discussions déjà identifiées pour chaque sujet, reprise
+  // de la cartographie faite précédemment (fiches de Daijour/Discussions
+  // classées par sujet dans etat-projet-daijour.md sur Drive). Une même
+  // discussion récurrente (ex. un hebdo) peut toucher plusieurs sujets à la
+  // fois, elle apparaît alors sous chacun d'eux. Chargée automatiquement au
+  // démarrage ; les ajouts manuels ou détectés via Drive viennent s'y
+  // ajouter sans jamais l'écraser.
+  const SEED_DAIJOUR_DISCUSSIONS = [
+    { subject: "Audit d'architecture du train", name: 'Audit et vision 2027' },
+    { subject: "Audit d'architecture du train", name: 'Rapport train DAIJOUR v2' },
+    { subject: "Audit d'architecture du train", name: 'Hebdo Mohssine / Mohamed' },
+    { subject: "Audit d'architecture du train", name: "Réunion d'équipe architecture" },
+    { subject: 'Fabric (programme, calendrier, onboarding)', name: 'Webinar Microsoft Fabric' },
+    { subject: 'Fabric (programme, calendrier, onboarding)', name: 'Fabric et migration Power BI Cloud' },
+    { subject: 'Fabric (programme, calendrier, onboarding)', name: 'PIP Slide' },
+    { subject: 'Fabric (programme, calendrier, onboarding)', name: 'Hebdo Mohssine / Mohamed' },
+    { subject: 'Fabric (programme, calendrier, onboarding)', name: "Réunion d'équipe architecture" },
+    { subject: 'Fabric (programme, calendrier, onboarding)', name: "Documentation d'architecture Fabric" },
+    { subject: 'Power BI Cloud ↔ Bleu (blocage DMZ / gateway)', name: "Réunion d'équipe architecture" },
+    { subject: 'Power BI Cloud ↔ Bleu (blocage DMZ / gateway)', name: 'Fabric et migration Power BI Cloud' },
+    { subject: 'Power BI Cloud ↔ Bleu (blocage DMZ / gateway)', name: 'Feasibility check DB on Blue' },
+    { subject: 'DB on Blue (Black Panther, GPS/CSU Workforce)', name: 'Feasibility check DB on Blue' },
+    { subject: 'DB on Blue (Black Panther, GPS/CSU Workforce)', name: 'Hebdo Mohssine / Mohamed' },
+    { subject: 'TTM / Enterprise Agreement Lifecycle', name: 'TTM design strategy' },
+    { subject: 'BIDA / Sales Analytics (PSTGR-662)', name: 'Train review préparation' },
+    { subject: 'BIDA / Sales Analytics (PSTGR-662)', name: 'Architecture review Sales Analytics' },
+    { subject: "Train review et vision d'architecture 2027", name: 'Train review préparation' },
+    { subject: "Train review et vision d'architecture 2027", name: 'DAIJOUR functional view and WoW' },
+    { subject: "Train review et vision d'architecture 2027", name: "Réunion d'équipe architecture" },
+    { subject: "Train review et vision d'architecture 2027", name: 'Audit et vision 2027' },
+    { subject: 'Usages BI et catalogue Data & AI', name: 'Data & AI Catalog usage metrics' },
+    { subject: 'Usages BI et catalogue Data & AI', name: 'Hebdo Mohssine / Mohamed' },
+    { subject: 'IA appliquée à la BI et cohérence des chatbots', name: 'Réunion hebdomadaire avec Frédéric' },
+    { subject: 'Automatisation et IA du processus PO', name: 'Automatisation & IA du processus PO' },
+    { subject: 'Internal Performance dashboard', name: 'Internal Performance dashboard' },
+    { subject: 'NewCo / Mosaïque', name: 'Intégration de Fabric pour NewCo' },
+    { subject: 'NewCo / Mosaïque', name: 'Train review préparation' },
+  ];
+
   // Correspondance souple entre le sujet d'une réunion passée et le sujet
   // choisi : ignore la casse/les espaces, et accepte une inclusion partielle
   // (utile si le texte a été légèrement modifié après le choix de la carte,
@@ -1089,19 +1128,27 @@
     });
     return found;
   }
-  function syncDaijourDiscussionsFromDrive(files) {
-    const foundDiscussions = extractDaijourDiscussionsFromDrive(files);
+  // Fusionne une liste de paires {subject, name} dans daijourDiscussions,
+  // sans doublon (clé sujet+nom) et sans écraser ce qui existe déjà
+  // (ajouts manuels ou précédentes synchros Drive). Utilisé à la fois par
+  // la synchro Drive et par la pré-liste ci-dessous.
+  function mergeDaijourDiscussions(pairs) {
     const existingKeys = new Set(daijourDiscussions.map((d) => d.subject + '|||' + d.name.toLowerCase()));
     let added = 0;
-    foundDiscussions.forEach((fd) => {
-      const key = fd.subject + '|||' + fd.name.toLowerCase();
+    pairs.forEach((p) => {
+      const key = p.subject + '|||' + p.name.toLowerCase();
       if (existingKeys.has(key)) return;
-      daijourDiscussions.push({ id: 'disc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), name: fd.name, subject: fd.subject });
+      daijourDiscussions.push({ id: 'disc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), name: p.name, subject: p.subject });
       existingKeys.add(key);
       added++;
     });
+    if (added) saveDaijourDiscussions();
+    return added;
+  }
+  function syncDaijourDiscussionsFromDrive(files) {
+    const foundDiscussions = extractDaijourDiscussionsFromDrive(files);
+    const added = mergeDaijourDiscussions(foundDiscussions);
     if (added) {
-      saveDaijourDiscussions();
       // Si l'utilisateur est justement en train de regarder les discussions
       // d'un sujet, on rafraîchit la liste affichée tout de suite.
       if (selectedDaijourSubject && !discussionsWrap.classList.contains('hidden')) {
@@ -2189,6 +2236,7 @@
   }
 
   loadConfig();
+  mergeDaijourDiscussions(SEED_DAIJOUR_DISCUSSIONS);
   showStep(1);
   // Synchronise automatiquement au chargement si Drive est déjà configuré,
   // pour que le glossaire soit prêt sans clic manuel à chaque session.
