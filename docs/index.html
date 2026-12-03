@@ -307,6 +307,7 @@
         <div class="transcript-view" id="finalizeTranscript"></div>
         <div class="controls">
           <button class="secondary small" id="autoCorrectBtn">Corriger automatiquement (IA)</button>
+          <button class="secondary small" id="lowConfOnlyBtn">Afficher uniquement les lignes incertaines</button>
         </div>
         <textarea id="correctedText" class="hidden" style="min-height:160px; margin-top:8px;" placeholder="Transcription corrigée par l'IA..."></textarea>
       </div>
@@ -328,9 +329,18 @@
       <div class="panel">
         <h2>Enregistrement audio</h2>
         <div class="controls">
+          <audio id="audioPlayer" class="hidden" controls style="flex:1; min-width:220px;"></audio>
+          <button class="secondary small hidden" id="playbackRateBtn" type="button">1x</button>
           <a id="downloadAudioLink" class="hidden"><button class="secondary small" type="button">Télécharger l'audio (.webm)</button></a>
           <span class="hint" id="noAudioHint">Pas d'enregistrement disponible.</span>
         </div>
+      </div>
+      <div class="panel">
+        <h2>Export</h2>
+        <div class="controls">
+          <button class="secondary small" id="copyForClaudeBtn" type="button">📋 Copier pour Claude</button>
+        </div>
+        <div class="hint">Formate le sujet, la transcription, le résumé et les actions dans un texte prêt à coller dans un projet Claude.</div>
       </div>
       <div class="panel">
         <div class="controls">
@@ -393,6 +403,10 @@
   const downloadAudioLink = $('downloadAudioLink');
   const noAudioHint = $('noAudioHint');
   const themeToggleBtn = $('themeToggleBtn');
+  const audioPlayerEl = $('audioPlayer');
+  const playbackRateBtn = $('playbackRateBtn');
+  const lowConfOnlyBtn = $('lowConfOnlyBtn');
+  const copyForClaudeBtn = $('copyForClaudeBtn');
 
   // ---------------- Thème clair / sombre ----------------
   function applyTheme(theme) {
@@ -583,6 +597,7 @@
   let correctionOk = false;
   let speakerNames = {}; // speakerKey -> nom choisi par l'utilisateur
   let seenSpeakers = new Set(); // speakerKey déjà affiché dans la légende
+  let lowConfOnlyMode = false;
 
   function defaultLabel(speakerKey) {
     if (speakerKey === 'me') return 'Moi';
@@ -958,10 +973,19 @@
       downloadAudioLink.download = 'souffleur-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.webm';
       downloadAudioLink.classList.remove('hidden');
       noAudioHint.classList.add('hidden');
+      audioPlayerEl.src = audioBlobUrl;
+      audioPlayerEl.playbackRate = 1;
+      audioPlayerEl.classList.remove('hidden');
+      playbackRateBtn.textContent = '1x';
+      playbackRateBtn.classList.remove('hidden');
     } else {
       downloadAudioLink.classList.add('hidden');
       noAudioHint.classList.remove('hidden');
+      audioPlayerEl.classList.add('hidden');
+      playbackRateBtn.classList.add('hidden');
     }
+    lowConfOnlyMode = false;
+    lowConfOnlyBtn.textContent = 'Afficher uniquement les lignes incertaines';
 
     finalizeView.classList.remove('hidden');
   }
@@ -994,6 +1018,49 @@
     }
     autoCorrectBtn.disabled = false;
     autoCorrectBtn.textContent = 'Corriger automatiquement (IA)';
+  });
+
+  lowConfOnlyBtn.addEventListener('click', () => {
+    lowConfOnlyMode = !lowConfOnlyMode;
+    lowConfOnlyBtn.textContent = lowConfOnlyMode
+      ? 'Afficher toutes les lignes'
+      : 'Afficher uniquement les lignes incertaines';
+    finalizeTranscriptEl.querySelectorAll('.tline').forEach((div) => {
+      div.classList.toggle('hidden', lowConfOnlyMode && !div.classList.contains('lowconf'));
+    });
+  });
+
+  // Vitesse de lecture de l'audio : clic pour passer à la vitesse suivante.
+  const PLAYBACK_RATES = [1, 1.25, 1.5, 1.75, 2, 0.75];
+  playbackRateBtn.addEventListener('click', () => {
+    const cur = PLAYBACK_RATES.indexOf(audioPlayerEl.playbackRate);
+    const next = PLAYBACK_RATES[(cur + 1) % PLAYBACK_RATES.length];
+    audioPlayerEl.playbackRate = next;
+    playbackRateBtn.textContent = next + 'x';
+  });
+
+  // ---------------- Export "Copier pour Claude" ----------------
+  function claudeExportText() {
+    const topic = topicInput.value.trim() || '(sans titre)';
+    const transcriptSrc = (correctionOk && correctedTextEl.value.trim()) ||
+      finalizedLines.map((l) => labelFor(l.speakerKey) + ': ' + l.text).join('\n');
+    const actionsSrc = actions.length
+      ? actions.map((a) => '- [' + (a.done ? 'x' : ' ') + '] ' + a.text).join('\n')
+      : '(aucune)';
+    return '# ' + topic + '\n' +
+      'Date : ' + new Date().toLocaleString('fr-FR') + '\n\n' +
+      '## Résumé\n' + (summaryTextEl.value.trim() || '(pas encore généré)') + '\n\n' +
+      '## Actions\n' + actionsSrc + '\n\n' +
+      '## Transcription\n' + transcriptSrc;
+  }
+  copyForClaudeBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(claudeExportText());
+      copyForClaudeBtn.textContent = '✓ Copié !';
+    } catch (e) {
+      copyForClaudeBtn.textContent = 'Erreur de copie';
+    }
+    setTimeout(() => { copyForClaudeBtn.textContent = '📋 Copier pour Claude'; }, 2000);
   });
 
   genSummaryBtn.addEventListener('click', async () => {
