@@ -255,10 +255,20 @@
       <div class="panel hidden" id="stepTopic">
         <h2>Sujet de la réunion</h2>
         <div id="topicListWrap" class="hidden">
-          <label>Sujet suivi par le projet Daijour</label>
+          <label>1. Sujet suivi par le projet Daijour</label>
           <div class="cards" id="topicCards"></div>
+
+          <div id="discussionsWrap" class="hidden" style="margin-top:14px;">
+            <label>2. Discussion liée à ce sujet</label>
+            <div class="cards" id="discussionCards"></div>
+            <div class="row" style="margin-top:6px;">
+              <input type="text" id="newDiscussionInput" placeholder="Nouvelle discussion pour ce sujet, ex : Réunion hebdomadaire de Frédéric" />
+              <button class="secondary small" id="addDiscussionBtn" type="button">+ Ajouter</button>
+            </div>
+          </div>
+
           <div id="subjectHistoryWrap" class="hidden" style="margin-top:12px;">
-            <label>Discussions précédentes sur ce sujet</label>
+            <label>Réunions précédentes sur cette discussion</label>
             <div id="subjectHistoryList"></div>
           </div>
         </div>
@@ -499,6 +509,10 @@
   const topicCardsEl = $('topicCards');
   const subjectHistoryWrap = $('subjectHistoryWrap');
   const subjectHistoryListEl = $('subjectHistoryList');
+  const discussionsWrap = $('discussionsWrap');
+  const discussionCardsEl = $('discussionCards');
+  const newDiscussionInput = $('newDiscussionInput');
+  const addDiscussionBtn = $('addDiscussionBtn');
   const cardDaijour = $('cardDaijour');
   const cardStandard = $('cardStandard');
   const startBtn = $('startBtn');
@@ -578,6 +592,9 @@
   const stepDot1 = $('stepDot1'), stepDot2 = $('stepDot2'), stepDot3 = $('stepDot3');
 
   let meetingType = 'standard';
+  let daijourDiscussions = []; // {id, name, subject} — gérées par l'utilisateur, persistées en localStorage
+  let selectedDaijourSubject = '';
+  let selectedDaijourDiscussion = '';
   let triggerKeywords = [];
   let actions = [];
   let glossary = []; // [{term, def}]
@@ -621,24 +638,67 @@
       card.className = 'card';
       card.innerHTML = '<h4>' + escapeHtml(t) + '</h4>';
       card.addEventListener('click', () => {
-        topicInput.value = t;
+        selectedDaijourSubject = t;
+        selectedDaijourDiscussion = '';
+        topicInput.value = t; // par défaut, si aucune discussion n'est choisie ensuite
         topicCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
         card.classList.add('selected');
-        renderSubjectHistory(t);
+        renderDiscussionCards(t);
+        subjectHistoryWrap.classList.add('hidden');
       });
       topicCardsEl.appendChild(card);
     });
   }
 
-  // Liste, sous les cartes de sujet, toutes les discussions (réunions)
-  // précédentes déjà tenues sur exactement ce même sujet, pour qu'il voie
-  // d'un coup d'œil ce qui existe déjà avant de démarrer.
-  function renderSubjectHistory(topic) {
-    const hist = loadHistory().filter((m) => subjectMatchesTopic(m.topic, topic));
+  // Étape 2 : sous le sujet choisi, les discussions qui lui sont déjà
+  // rattachées (gérées par l'utilisateur), + possibilité d'en ajouter une
+  // nouvelle à la volée si la liste n'est pas encore complète.
+  function renderDiscussionCards(subject) {
+    discussionsWrap.classList.remove('hidden');
+    discussionCardsEl.innerHTML = '';
+    const related = daijourDiscussions.filter((d) => d.subject === subject);
+    if (!related.length) {
+      discussionCardsEl.innerHTML = '<div class="hint">Aucune discussion créée pour ce sujet pour l\'instant — ajoute-la ci-dessous.</div>';
+    }
+    related.forEach((d) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = '<h4>' + escapeHtml(d.name) + '</h4>';
+      card.addEventListener('click', () => {
+        selectedDaijourDiscussion = d.name;
+        topicInput.value = d.name;
+        discussionCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
+        card.classList.add('selected');
+        renderSubjectHistory(d.name);
+      });
+      discussionCardsEl.appendChild(card);
+    });
+  }
+  addDiscussionBtn.addEventListener('click', () => {
+    const name = newDiscussionInput.value.trim();
+    if (!name || !selectedDaijourSubject) return;
+    daijourDiscussions.push({ id: 'disc_' + Date.now(), name, subject: selectedDaijourSubject });
+    saveDaijourDiscussions();
+    newDiscussionInput.value = '';
+    renderDiscussionCards(selectedDaijourSubject);
+    // Sélectionne directement la discussion qu'on vient d'ajouter.
+    selectedDaijourDiscussion = name;
+    topicInput.value = name;
+    discussionCardsEl.querySelectorAll('.card').forEach((c, i) => {
+      if (c.textContent.trim() === name) c.classList.add('selected');
+    });
+    renderSubjectHistory(name);
+  });
+
+  // Liste, sous les cartes de discussion, toutes les réunions précédentes
+  // déjà tenues sur exactement cette même discussion, pour voir d'un coup
+  // d'œil ce qui existe déjà avant de démarrer.
+  function renderSubjectHistory(discussionName) {
+    const hist = loadHistory().filter((m) => subjectMatchesTopic(m.topic, discussionName));
     subjectHistoryWrap.classList.remove('hidden'); // toujours visible, pour confirmer que ça fonctionne
     subjectHistoryListEl.innerHTML = '';
     if (!hist.length) {
-      subjectHistoryListEl.innerHTML = '<div class="hint">Aucune réunion Daijour précédente sur ce sujet pour l\'instant (la liste se remplira après ta prochaine réunion sur "' + escapeHtml(topic) + '").</div>';
+      subjectHistoryListEl.innerHTML = '<div class="hint">Aucune réunion précédente pour l\'instant sur "' + escapeHtml(discussionName) + '".</div>';
       return;
     }
     hist.forEach((m) => {
@@ -684,9 +744,15 @@
     try {
       qaHistory = JSON.parse(localStorage.getItem('souffleur_web_qa_history') || '[]');
     } catch (e) { qaHistory = []; }
+    try {
+      daijourDiscussions = JSON.parse(localStorage.getItem('souffleur_web_daijour_discussions') || '[]');
+    } catch (e) { daijourDiscussions = []; }
     renderKeywordChips();
     renderGlossary();
     renderKbStatus();
+  }
+  function saveDaijourDiscussions() {
+    try { localStorage.setItem('souffleur_web_daijour_discussions', JSON.stringify(daijourDiscussions)); } catch (e) {}
   }
   function saveConfig() {
     try {
