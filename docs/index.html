@@ -605,7 +605,7 @@
       const del = document.createElement('button');
       del.className = 'secondary small';
       del.textContent = '✕';
-      del.addEventListener('click', () => { glossary.splice(i, 1); saveGlossary(); renderGlossary(); });
+      del.addEventListener('click', () => { glossary.splice(i, 1); saveGlossary(); renderGlossary(); syncGlossaryToDrive(); });
       row.appendChild(label); row.appendChild(del);
       glossaryListEl.appendChild(row);
     });
@@ -617,7 +617,12 @@
     saveGlossary();
     newGlossaryTerm.value = ''; newGlossaryDef.value = '';
     renderGlossary();
+    syncGlossaryToDrive();
   });
+  function syncGlossaryToDrive() {
+    if (!driveConfig()) return;
+    uploadTextToDrive(GLOSSARY_DRIVE_FILE, glossaryToText(glossary)).catch(() => {});
+  }
 
   // ---------------- Base de connaissance importée ----------------
   function renderKbStatus() {
@@ -645,15 +650,103 @@
     renderKbStatus();
   });
 
-  // Contexte complet envoyé à l'IA : notes de préparation + glossaire + base importée.
+  // Contexte complet envoyé à l'IA : notes de préparation + glossaire + base importée + base Drive.
+  let driveKbText = ''; // récupéré en mémoire seulement (pas persisté dans localStorage)
   function fullAiContext() {
     const parts = [];
     const ctx = contextEl.value.trim();
     if (ctx) parts.push(ctx);
     if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + glossaryToText(glossary));
     if (customKb.trim()) parts.push('Base de connaissance :\n' + customKb.trim());
+    if (driveKbText.trim()) parts.push('Base de connaissance (Drive) :\n' + driveKbText.trim());
     return parts.join('\n\n');
   }
+
+  // ---------------- Synchronisation Google Drive ----------------
+  // Réutilise exactement le même protocole (passerelle Apps Script GET,
+  // chunks, token) que l'appli mobile, pour pouvoir pointer vers le même
+  // déploiement et partager glossaire/historique entre les deux.
+  function driveConfig() {
+    const url = driveUrlEl.value.trim();
+    const token = driveTokenEl.value.trim();
+    return (url && token) ? { url, token } : null;
+  }
+  const DRIVE_CHUNK_SIZE = 1800;
+  async function uploadTextToDrive(name, text) {
+    const cfg = driveConfig();
+    if (!cfg) return;
+    const chunks = [];
+    for (let i = 0; i < text.length; i += DRIVE_CHUNK_SIZE) {
+      chunks.push(text.slice(i, i + DRIVE_CHUNK_SIZE));
+    }
+    if (chunks.length === 0) chunks.push('');
+    const sep = cfg.url.includes('?') ? '&' : '?';
+    for (let i = 0; i < chunks.length; i++) {
+      const q = sep + 'token=' + encodeURIComponent(cfg.token) +
+        '&mode=write&name=' + encodeURIComponent(name) +
+        '&part=' + i + '&total=' + chunks.length +
+        '&text=' + encodeURIComponent(chunks[i]);
+      let ok = false, lastErr = null;
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, attempt * 2000));
+        try {
+          const res = await fetch(cfg.url + q);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          if (data.ok !== true) throw new Error(data.error || 'erreur inconnue');
+          ok = true;
+        } catch (e) { lastErr = e; }
+      }
+      if (!ok) throw new Error('tranche ' + (i + 1) + '/' + chunks.length + ' : ' + lastErr.message);
+    }
+  }
+  async function fetchFromDrive() {
+    const cfg = driveConfig();
+    if (!cfg) throw new Error('Renseigne l\'URL et le jeton du script Drive.');
+    const sep = cfg.url.includes('?') ? '&' : '?';
+    const res = await fetch(cfg.url + sep + 'token=' + encodeURIComponent(cfg.token));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    return data;
+  }
+  const GLOSSARY_DRIVE_FILE = 'glossaire-souffleur.md';
+  const DICT_DRIVE_FILE = 'dictionnaire-personnel-souffleur.md';
+  driveSyncBtn.addEventListener('click', async () => {
+    driveSyncBtn.disabled = true;
+    driveSyncStatusEl.textContent = 'Synchronisation...';
+    try {
+      const data = await fetchFromDrive();
+      const base = data.base || [];
+      const fresh = data.fresh || [];
+      const kbParts = [];
+      let driveGlossary = [];
+      fresh.concat(base).forEach((f) => {
+        const path = (f.path || '').split('/').pop();
+        if (path === GLOSSARY_DRIVE_FILE) {
+          driveGlossary = driveGlossary.concat(glossaryFromText(f.text || ''));
+        } else if (path === DICT_DRIVE_FILE) {
+          driveGlossary = driveGlossary.concat(
+            (f.text || '').split(',').map((t) => t.trim()).filter(Boolean).map((t) => ({ term: t, def: '' }))
+          );
+        } else if ((f.text || '').trim()) {
+          kbParts.push('## ' + f.path + (f.modified ? ' (modifié le ' + f.modified + ')' : '') + '\n' + f.text);
+        }
+      });
+      // Fusionne : un terme déjà présent localement garde sa définition locale.
+      const known = new Set(glossary.map((g) => g.term.toLowerCase()));
+      driveGlossary.forEach((g) => { if (!known.has(g.term.toLowerCase())) { glossary.push(g); known.add(g.term.toLowerCase()); } });
+      saveGlossary();
+      renderGlossary();
+      driveKbText = kbParts.join('\n\n');
+      saveConfig();
+      driveSyncStatusEl.textContent = 'Synchronisé le ' + new Date().toLocaleString('fr-FR') +
+        ' — ' + base.length + ' fichier(s) de base, ' + fresh.length + ' nouveau(x).';
+    } catch (e) {
+      driveSyncStatusEl.textContent = 'Erreur de synchronisation : ' + e.message;
+    }
+    driveSyncBtn.disabled = false;
+  });
 
   function renderKeywordChips() {
     keywordChipsEl.innerHTML = '';
@@ -1384,6 +1477,16 @@
       corrected: true,
     };
     saveMeetingToHistory(entry);
+
+    if (driveConfig()) {
+      const fileName = 'reunion-' + entry.date.slice(0, 10) + '-' +
+        entry.topic.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) + '.md';
+      uploadTextToDrive(fileName, claudeExportText()).then(() => {
+        driveSyncStatusEl.textContent = 'Réunion envoyée sur Drive (' + fileName + ').';
+      }).catch((e) => {
+        driveSyncStatusEl.textContent = 'Échec de l\'envoi de la réunion sur Drive : ' + e.message;
+      });
+    }
 
     finalizedLines = [];
     recentText = '';
