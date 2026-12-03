@@ -169,7 +169,7 @@
   .badge.ok { background: var(--badge-ok-bg); color: var(--ok); }
   .badge.warn { background: var(--badge-warn-bg); color: var(--warn); }
   .cards { display: flex; gap: 10px; flex-wrap: wrap; }
-  #topicCards .card { flex: 1 1 220px; cursor: pointer; }
+  #discussionCards .card { flex: 1 1 220px; cursor: pointer; }
   .card {
     flex: 1; border: 1px solid var(--border); border-radius: 8px; padding: 14px;
     cursor: pointer; background: var(--input-bg);
@@ -255,17 +255,13 @@
       <div class="panel hidden" id="stepTopic">
         <h2>Sujet de la réunion</h2>
         <div id="topicListWrap" class="hidden">
-          <label>1. Sujet suivi par le projet Daijour</label>
-          <div class="cards" id="topicCards"></div>
-
-          <div id="discussionsWrap" class="hidden" style="margin-top:14px;">
-            <label>2. Discussion liée à ce sujet</label>
-            <div class="hint">Se remplit automatiquement depuis ton Drive (Daijour &gt; Discussions &gt; &lt;sujet&gt;) à chaque synchro. Tu peux aussi en ajouter une ici à la main si besoin.</div>
-            <div class="cards" id="discussionCards"></div>
-            <div class="row" style="margin-top:6px;">
-              <input type="text" id="newDiscussionInput" placeholder="Ajouter une discussion manuellement, ex : Réunion hebdomadaire de Frédéric" />
-              <button class="secondary small" id="addDiscussionBtn" type="button">+ Ajouter</button>
-            </div>
+          <label>Discussion Daijour</label>
+          <div class="hint">Choisis directement la discussion — le(s) sujet(s) lié(s) s'affichent automatiquement sur chaque carte, pas besoin de les choisir en plus. Se remplit aussi automatiquement depuis ton Drive (Daijour &gt; Discussions &gt; &lt;sujet&gt;) à chaque synchro.</div>
+          <div class="cards" id="discussionCards"></div>
+          <div class="row" style="margin-top:6px;">
+            <input type="text" id="newDiscussionInput" placeholder="Nouvelle discussion, ex : Réunion hebdomadaire de Frédéric" />
+            <select id="newDiscussionSubject" style="max-width:260px;"></select>
+            <button class="secondary small" id="addDiscussionBtn" type="button">+ Ajouter</button>
           </div>
 
           <div id="subjectHistoryWrap" class="hidden" style="margin-top:12px;">
@@ -507,12 +503,11 @@
   const contextEl = $('context');
   const topicInput = $('topicInput');
   const topicListWrap = $('topicListWrap');
-  const topicCardsEl = $('topicCards');
   const subjectHistoryWrap = $('subjectHistoryWrap');
   const subjectHistoryListEl = $('subjectHistoryList');
-  const discussionsWrap = $('discussionsWrap');
   const discussionCardsEl = $('discussionCards');
   const newDiscussionInput = $('newDiscussionInput');
+  const newDiscussionSubjectEl = $('newDiscussionSubject');
   const addDiscussionBtn = $('addDiscussionBtn');
   const cardDaijour = $('cardDaijour');
   const cardStandard = $('cardStandard');
@@ -594,7 +589,7 @@
 
   let meetingType = 'standard';
   let daijourDiscussions = []; // {id, name, subject} — gérées par l'utilisateur, persistées en localStorage
-  let selectedDaijourSubject = '';
+  let selectedDaijourSubjects = []; // sujet(s) de la discussion choisie (déduits automatiquement, une discussion peut toucher plusieurs sujets)
   let selectedDaijourDiscussion = '';
   let triggerKeywords = [];
   let actions = [];
@@ -671,61 +666,65 @@
     return a === b || a.includes(b) || b.includes(a);
   }
 
-  function renderTopicCards() {
-    topicCardsEl.innerHTML = '';
-    DAIJOUR_TOPICS.forEach((t) => {
-      const card = document.createElement('div');
-      card.className = 'card';
-      card.innerHTML = '<h4>' + escapeHtml(t) + '</h4>';
-      card.addEventListener('click', () => {
-        selectedDaijourSubject = t;
-        selectedDaijourDiscussion = '';
-        topicInput.value = t; // par défaut, si aucune discussion n'est choisie ensuite
-        topicCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
-        card.classList.add('selected');
-        renderDiscussionCards(t);
-        subjectHistoryWrap.classList.add('hidden');
-      });
-      topicCardsEl.appendChild(card);
+  // Regroupe daijourDiscussions (une ligne par couple sujet/discussion) en
+  // une liste plate et dédupliquée de discussions, chacune avec l'ensemble
+  // de ses sujets liés (une discussion comme un hebdo peut toucher
+  // plusieurs sujets à la fois).
+  function allDaijourDiscussions() {
+    const map = new Map();
+    daijourDiscussions.forEach((d) => {
+      const key = d.name.toLowerCase();
+      if (!map.has(key)) map.set(key, { name: d.name, subjects: new Set() });
+      if (d.subject) map.get(key).subjects.add(d.subject);
     });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
   }
 
-  // Étape 2 : sous le sujet choisi, les discussions qui lui sont déjà
-  // rattachées (gérées par l'utilisateur), + possibilité d'en ajouter une
-  // nouvelle à la volée si la liste n'est pas encore complète.
-  function renderDiscussionCards(subject) {
-    discussionsWrap.classList.remove('hidden');
+  function populateNewDiscussionSubjectOptions() {
+    newDiscussionSubjectEl.innerHTML = '<option value="">(sans sujet particulier)</option>' +
+      DAIJOUR_TOPICS.map((t) => '<option value="' + escapeHtml(t) + '">' + escapeHtml(t) + '</option>').join('');
+  }
+
+  // Liste à plat TOUTES les discussions (tous sujets confondus) : on choisit
+  // directement la discussion, le ou les sujets liés sont juste affichés en
+  // sous-titre de la carte et déduits automatiquement, pas une étape en plus.
+  function renderDiscussionCards() {
     discussionCardsEl.innerHTML = '';
-    const related = daijourDiscussions.filter((d) => d.subject === subject);
-    if (!related.length) {
-      discussionCardsEl.innerHTML = '<div class="hint">Aucune discussion créée pour ce sujet pour l\'instant — ajoute-la ci-dessous.</div>';
+    const list = allDaijourDiscussions();
+    if (!list.length) {
+      discussionCardsEl.innerHTML = '<div class="hint">Aucune discussion pour l\'instant — ajoute-la ci-dessous, ou synchronise ton Drive.</div>';
+      return;
     }
-    related.forEach((d) => {
+    list.forEach((item) => {
       const card = document.createElement('div');
       card.className = 'card';
-      card.innerHTML = '<h4>' + escapeHtml(d.name) + '</h4>';
+      const subjectsText = Array.from(item.subjects).join(' · ') || 'Sans sujet particulier';
+      card.innerHTML = '<h4>' + escapeHtml(item.name) + '</h4><p>' + escapeHtml(subjectsText) + '</p>';
       card.addEventListener('click', () => {
-        selectedDaijourDiscussion = d.name;
-        topicInput.value = d.name;
+        selectedDaijourDiscussion = item.name;
+        selectedDaijourSubjects = Array.from(item.subjects);
+        topicInput.value = item.name;
         discussionCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
         card.classList.add('selected');
-        renderSubjectHistory(d.name);
+        renderSubjectHistory(item.name);
       });
       discussionCardsEl.appendChild(card);
     });
   }
   addDiscussionBtn.addEventListener('click', () => {
     const name = newDiscussionInput.value.trim();
-    if (!name || !selectedDaijourSubject) return;
-    daijourDiscussions.push({ id: 'disc_' + Date.now(), name, subject: selectedDaijourSubject });
+    const subject = newDiscussionSubjectEl.value;
+    if (!name) return;
+    daijourDiscussions.push({ id: 'disc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), name, subject });
     saveDaijourDiscussions();
     newDiscussionInput.value = '';
-    renderDiscussionCards(selectedDaijourSubject);
+    renderDiscussionCards();
     // Sélectionne directement la discussion qu'on vient d'ajouter.
     selectedDaijourDiscussion = name;
+    selectedDaijourSubjects = subject ? [subject] : [];
     topicInput.value = name;
-    discussionCardsEl.querySelectorAll('.card').forEach((c, i) => {
-      if (c.textContent.trim() === name) c.classList.add('selected');
+    discussionCardsEl.querySelectorAll('.card').forEach((c) => {
+      if (c.querySelector('h4').textContent === name) c.classList.add('selected');
     });
     renderSubjectHistory(name);
   });
@@ -754,7 +753,8 @@
       subjectHistoryListEl.appendChild(row);
     });
   }
-  renderTopicCards();
+  populateNewDiscussionSubjectOptions();
+  renderDiscussionCards();
 
   // ---------------- Config / persistence ----------------
   function loadConfig() {
@@ -941,16 +941,18 @@
   // Pour une réunion "Daijour" : cherche d'abord l'historique sur
   // EXACTEMENT cette discussion précise (le plus précis). Si rien n'existe
   // encore pour cette discussion (ex. première fois), élargit à tout
-  // l'historique du sujet global auquel elle est rattachée — y compris les
-  // autres discussions de ce même sujet — plutôt que de repartir de zéro.
-  function getDaijourSubjectContext(topic, subject) {
+  // l'historique du/des sujet(s) global(aux) auquel elle est rattachée — y
+  // compris les autres discussions de ces mêmes sujets — plutôt que de
+  // repartir de zéro. `subjects` est un tableau (une discussion peut être
+  // liée à plusieurs sujets, ex. un hebdo).
+  function getDaijourSubjectContext(topic, subjects) {
     if (!topic) return { text: '', broadened: false };
     const hist = loadHistory().filter((m) => subjectMatchesTopic(m.topic, topic));
     if (hist.length) return { text: historyToContextText(hist, CTX_PART_BUDGET), broadened: false };
-    if (!subject) return { text: '', broadened: false };
-    const relatedNames = daijourDiscussions.filter((d) => d.subject === subject).map((d) => d.name);
+    if (!subjects || !subjects.length) return { text: '', broadened: false };
+    const relatedNames = daijourDiscussions.filter((d) => subjects.includes(d.subject)).map((d) => d.name);
     const broadHist = loadHistory().filter((m) =>
-      subjectMatchesTopic(m.topic, subject) || relatedNames.some((n) => subjectMatchesTopic(m.topic, n))
+      subjects.some((s) => subjectMatchesTopic(m.topic, s)) || relatedNames.some((n) => subjectMatchesTopic(m.topic, n))
     );
     if (!broadHist.length) return { text: '', broadened: false };
     return { text: historyToContextText(broadHist, CTX_PART_BUDGET), broadened: true };
@@ -959,7 +961,7 @@
   function fullAiContext() {
     const parts = [];
     if (meetingType === 'daijour' && topicInput.value.trim()) {
-      const { text: subjectCtx, broadened } = getDaijourSubjectContext(topicInput.value.trim(), selectedDaijourSubject);
+      const { text: subjectCtx, broadened } = getDaijourSubjectContext(topicInput.value.trim(), selectedDaijourSubjects);
       if (subjectCtx) {
         const label = broadened
           ? 'Pas d\'historique sur cette discussion précise ("' + topicInput.value.trim() + '") pour l\'instant — historique plus large du sujet global, à prendre avec un peu plus de recul :'
@@ -1162,10 +1164,10 @@
     const foundDiscussions = extractDaijourDiscussionsFromDrive(files);
     const added = mergeDaijourDiscussions(foundDiscussions);
     if (added) {
-      // Si l'utilisateur est justement en train de regarder les discussions
-      // d'un sujet, on rafraîchit la liste affichée tout de suite.
-      if (selectedDaijourSubject && !discussionsWrap.classList.contains('hidden')) {
-        renderDiscussionCards(selectedDaijourSubject);
+      // Si l'utilisateur est justement sur l'écran de choix de discussion,
+      // on rafraîchit la liste affichée tout de suite.
+      if (!topicListWrap.classList.contains('hidden')) {
+        renderDiscussionCards();
       }
     }
     return added;
@@ -1266,6 +1268,7 @@
     if (n === 2) {
       stepTopic.classList.remove('hidden'); stepDot2.classList.add('active');
       topicListWrap.classList.toggle('hidden', meetingType !== 'daijour');
+      if (meetingType === 'daijour') renderDiscussionCards();
     }
     if (n === 3) { stepChecklist.classList.remove('hidden'); stepDot3.classList.add('active'); }
   }
