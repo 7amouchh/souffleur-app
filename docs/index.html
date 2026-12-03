@@ -471,24 +471,17 @@
     </div>
 
     <div class="panel">
-      <h2>Audio des réunions sur Drive (optionnel)</h2>
+      <h2>Audio des réunions sur ton PC (optionnel)</h2>
       <div class="hint">
-        Le script Apps Script ci-dessus ne sait transporter que du texte, pas de fichiers audio. Pour envoyer vraiment le fichier audio (écoutable directement depuis Drive), il faut une connexion séparée en OAuth Google — à configurer une seule fois :<br><br>
-        1. Sur <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a>, active l'API "Google Drive API" pour un projet.<br>
-        2. Crée un identifiant "OAuth 2.0 Client ID" de type "Application Web", avec comme origine JavaScript autorisée l'adresse de cette app (<code>https://7amouchh.github.io</code>).<br>
-        3. Colle le "Client ID" obtenu ci-dessous (ce n'est pas un secret, contrairement au jeton Drive : il peut rester visible sans risque).
+        Plus simple que Drive : choisis un dossier sur ton ordinateur une seule fois, et chaque audio de réunion y sera automatiquement enregistré en plus de la copie gardée dans le navigateur. Fonctionne sur Chrome/Edge sur ordinateur (pas sur mobile).
       </div>
-      <label>Client ID OAuth Google</label>
-      <input type="text" id="driveOauthClientId" placeholder="xxxxxxxx.apps.googleusercontent.com" />
-      <div class="hint">Les audios sont rangés automatiquement dans un dossier dédié "Souffleur - Audios", créé une seule fois à la première connexion (pas besoin de choisir un dossier à la main).</div>
       <div class="controls">
-        <button class="secondary small" id="driveOauthConnectBtn" type="button">🔗 Connecter Google Drive (audio)</button>
+        <button class="secondary small" id="pickAudioFolderBtn" type="button">📁 Choisir un dossier sur mon PC</button>
       </div>
-      <div class="hint" id="driveOauthStatus">Non connecté.</div>
+      <div class="hint" id="audioFolderStatus">Aucun dossier choisi — l'audio reste seulement dans le navigateur.</div>
     </div>
   </div>
 </div>
-<script src="https://accounts.google.com/gsi/client" async defer></script>
 
 <script>
 (function () {
@@ -556,9 +549,8 @@
   const driveTokenEl = $('driveToken');
   const driveSyncBtn = $('driveSyncBtn');
   const driveSyncStatusEl = $('driveSyncStatus');
-  const driveOauthClientIdEl = $('driveOauthClientId');
-  const driveOauthConnectBtn = $('driveOauthConnectBtn');
-  const driveOauthStatusEl = $('driveOauthStatus');
+  const pickAudioFolderBtn = $('pickAudioFolderBtn');
+  const audioFolderStatusEl = $('audioFolderStatus');
 
   // ---------------- Thème clair / sombre ----------------
   function applyTheme(theme) {
@@ -634,8 +626,6 @@
         translateEnabledLiveEl.checked = !!cfg.translateEnabled;
         driveUrlEl.value = cfg.driveUrl || '';
         driveTokenEl.value = cfg.driveToken || '';
-        driveOauthClientIdEl.value = cfg.driveOauthClientId || '';
-        driveAudioFolderId = cfg.driveAudioFolderId || null;
       }
     } catch (e) { /* ignore */ }
     try {
@@ -664,12 +654,10 @@
         translateEnabled: translateEnabledEl.checked,
         driveUrl: driveUrlEl.value,
         driveToken: driveTokenEl.value,
-        driveOauthClientId: driveOauthClientIdEl.value,
-        driveAudioFolderId: driveAudioFolderId,
       }));
     } catch (e) { /* ignore */ }
   }
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, translateEnabledEl, driveUrlEl, driveTokenEl, driveOauthClientIdEl]
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   // Les deux cases "traduire en direct" (Réglages + vue live) pilotent le même réglage.
   translateEnabledEl.addEventListener('change', () => { translateEnabledLiveEl.checked = translateEnabledEl.checked; });
@@ -822,106 +810,96 @@
     }
   }
 
-  // ---------------- Audio réel sur Drive (OAuth Google, séparé) ----------------
-  // La passerelle Apps Script ci-dessus ne transporte que du texte. Pour un
-  // vrai fichier audio écoutable depuis Drive, on utilise directement
-  // l'API Drive avec un token OAuth obtenu via Google Identity Services
-  // (scope drive.file : l'appli ne peut voir que les fichiers qu'elle crée).
-  let driveTokenClient = null;
-  let driveAudioFolderId = null; // dossier "Souffleur - Audios", créé une seule fois
-  let driveAccessToken = null;
-  let driveAccessTokenExpiry = 0;
-
-  function requestDriveAccessToken(interactive) {
+  // ---------------- Audio des réunions dans un dossier sur le PC ----------------
+  // Plus simple que Drive/OAuth : File System Access API (Chrome/Edge sur
+  // ordinateur). L'utilisateur choisit un dossier une seule fois ; le
+  // handle est gardé dans IndexedDB pour être retrouvé aux sessions
+  // suivantes (la permission d'écriture, elle, doit parfois être redonnée
+  // par le navigateur — on vérifie silencieusement au chargement, et on ne
+  // redemande qu'au clic sur le bouton, qui compte comme un geste utilisateur).
+  let audioDirHandle = null;
+  const FS_DB_NAME = 'souffleur_web_fsdir';
+  const FS_STORE = 'handles';
+  const FS_KEY = 'audioDir';
+  function openFsDb() {
     return new Promise((resolve, reject) => {
-      const clientId = driveOauthClientIdEl.value.trim();
-      if (!clientId) { reject(new Error('Client ID OAuth non configuré')); return; }
-      if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
-        reject(new Error('Script Google pas encore chargé, réessaie dans quelques secondes'));
-        return;
-      }
-      if (!driveTokenClient || driveTokenClient.__clientId !== clientId) {
-        driveTokenClient = google.accounts.oauth2.initTokenClient({
-          client_id: clientId,
-          scope: 'https://www.googleapis.com/auth/drive.file',
-          callback: () => {}, // remplacé à chaque appel ci-dessous
-        });
-        driveTokenClient.__clientId = clientId;
-      }
-      driveTokenClient.callback = (resp) => {
-        if (resp && resp.access_token) {
-          driveAccessToken = resp.access_token;
-          driveAccessTokenExpiry = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
-          resolve(driveAccessToken);
-        } else {
-          reject(new Error((resp && resp.error) || 'autorisation refusée'));
+      const req = indexedDB.open(FS_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(FS_STORE)) {
+          req.result.createObjectStore(FS_STORE);
         }
       };
-      driveTokenClient.error_callback = (err) => reject(new Error((err && err.message) || 'erreur OAuth'));
-      driveTokenClient.requestAccessToken(interactive ? {} : { prompt: '' });
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function saveAudioDirHandle(handle) {
+    const db = await openFsDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(FS_STORE, 'readwrite');
+      tx.objectStore(FS_STORE).put(handle, FS_KEY);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  async function loadAudioDirHandle() {
+    try {
+      const db = await openFsDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(FS_STORE, 'readonly');
+        const req = tx.objectStore(FS_STORE).get(FS_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (e) { return null; }
+  }
+
+  function updateAudioFolderStatus() {
+    if (!audioDirHandle) {
+      audioFolderStatusEl.textContent = 'Aucun dossier choisi — l\'audio reste seulement dans le navigateur.';
+      return;
+    }
+    audioDirHandle.queryPermission({ mode: 'readwrite' }).then((perm) => {
+      audioFolderStatusEl.textContent = perm === 'granted'
+        ? '✅ Dossier connecté : "' + audioDirHandle.name + '" — chaque audio y sera enregistré.'
+        : '⚠️ Autorisation à redonner — clique sur le bouton pour réactiver "' + audioDirHandle.name + '".';
     });
   }
 
-  driveOauthConnectBtn.addEventListener('click', async () => {
-    driveOauthStatusEl.textContent = 'Connexion en cours (une fenêtre Google va s\'ouvrir)...';
+  if (!window.showDirectoryPicker) {
+    pickAudioFolderBtn.disabled = true;
+    audioFolderStatusEl.textContent = 'Non disponible sur ce navigateur (utilise Chrome ou Edge sur ordinateur).';
+  } else {
+    loadAudioDirHandle().then((handle) => {
+      if (handle) { audioDirHandle = handle; updateAudioFolderStatus(); }
+    });
+  }
+
+  pickAudioFolderBtn.addEventListener('click', async () => {
     try {
-      await requestDriveAccessToken(true);
-      driveOauthStatusEl.textContent = '✅ Connecté. Les prochains enregistrements seront envoyés sur Drive.';
-      saveConfig();
+      if (audioDirHandle) {
+        // Dossier déjà choisi : ce clic ne sert qu'à redonner la permission.
+        const perm = await audioDirHandle.requestPermission({ mode: 'readwrite' });
+        if (perm === 'granted') { updateAudioFolderStatus(); return; }
+      }
+      const handle = await window.showDirectoryPicker({ id: 'souffleur-audio', mode: 'readwrite' });
+      audioDirHandle = handle;
+      await saveAudioDirHandle(handle);
+      updateAudioFolderStatus();
     } catch (e) {
-      driveOauthStatusEl.textContent = 'Échec de connexion : ' + e.message;
+      // L'utilisateur a annulé la sélection : rien à faire.
     }
   });
 
-  async function getDriveAccessTokenSilent() {
-    if (driveAccessToken && Date.now() < driveAccessTokenExpiry) return driveAccessToken;
-    return requestDriveAccessToken(false);
-  }
-
-  // Upload binaire direct vers l'API Drive (multipart/related), pour obtenir
-  // un vrai fichier audio lisible depuis Drive (contrairement au texte
-  // chunké de la passerelle Apps Script).
-  // Crée (une seule fois) un dossier dédié "Souffleur - Audios" dans Drive et
-  // mémorise son ID, pour que tous les audios soient rangés au même endroit
-  // sans que l'utilisateur ait à indiquer un dossier à la main. Avec le
-  // scope drive.file, l'app ne peut écrire que dans un dossier qu'elle a
-  // elle-même créé (ou que l'utilisateur lui a ouvert/partagé) — créer son
-  // propre dossier dès le départ évite ce problème de permission.
-  async function ensureDriveFolder(token) {
-    if (driveAudioFolderId) return driveAudioFolderId;
-    const res = await fetch('https://www.googleapis.com/drive/v3/files', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Souffleur - Audios', mimeType: 'application/vnd.google-apps.folder' }),
-    });
-    if (!res.ok) throw new Error('création du dossier Drive : HTTP ' + res.status);
-    const data = await res.json();
-    driveAudioFolderId = data.id;
-    saveConfig();
-    return driveAudioFolderId;
-  }
-
-  async function uploadAudioBlobToDrive(name, blob) {
-    if (!driveOauthClientIdEl.value.trim()) return { skipped: true };
-    let token;
-    try {
-      token = await getDriveAccessTokenSilent();
-    } catch (e) {
-      return { skipped: true, reason: e.message };
-    }
-    const folderId = await ensureDriveFolder(token);
-    const metadata = { name, mimeType: blob.type || 'audio/webm', parents: [folderId] };
-    const boundary = 'souffleur-' + Date.now();
-    const metaPart = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
-      JSON.stringify(metadata) + '\r\n--' + boundary + '\r\nContent-Type: ' + (blob.type || 'audio/webm') + '\r\n\r\n';
-    const body = new Blob([metaPart, blob, '\r\n--' + boundary + '--']);
-    const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'multipart/related; boundary=' + boundary },
-      body,
-    });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    return await res.json();
+  async function saveAudioToLocalFolder(name, blob) {
+    if (!audioDirHandle) return { skipped: true };
+    const perm = await audioDirHandle.queryPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') return { skipped: true, reason: 'autorisation à redonner dans Réglages' };
+    const fileHandle = await audioDirHandle.getFileHandle(name, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return { ok: true };
   }
 
   async function fetchFromDrive() {
@@ -1817,15 +1795,14 @@
       });
     }
 
-    if (currentAudioBlob && driveOauthClientIdEl.value.trim()) {
+    if (currentAudioBlob && audioDirHandle) {
       const audioToSend = currentAudioBlob;
-      driveOauthStatusEl.textContent = 'Envoi de l\'audio sur Drive...';
-      uploadAudioBlobToDrive(baseName + '.webm', audioToSend).then((res) => {
-        driveOauthStatusEl.textContent = res.skipped
-          ? 'Audio non envoyé (reconnecte-toi : ' + (res.reason || 'session expirée') + ').'
-          : '✅ Audio envoyé sur Drive (' + baseName + '.webm).';
+      saveAudioToLocalFolder(baseName + '.webm', audioToSend).then((res) => {
+        audioFolderStatusEl.textContent = res.ok
+          ? '✅ Audio enregistré dans le dossier (' + baseName + '.webm).'
+          : 'Audio non enregistré sur le PC (' + (res.reason || 'dossier indisponible') + ').';
       }).catch((e) => {
-        driveOauthStatusEl.textContent = 'Échec de l\'envoi audio sur Drive : ' + e.message;
+        audioFolderStatusEl.textContent = 'Erreur écriture du fichier : ' + e.message;
       });
     }
 
