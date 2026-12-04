@@ -498,6 +498,7 @@
       </div>
       <div class="controls">
         <button class="secondary small" id="pickAudioFolderBtn" type="button">📁 Choisir un dossier sur mon PC</button>
+        <button class="secondary small hidden" id="changeAudioFolderBtn" type="button">🔁 Choisir un autre dossier (ex. déplacé)</button>
       </div>
       <div class="hint" id="audioFolderStatus">Aucun dossier choisi — l'audio reste seulement dans le navigateur.</div>
     </div>
@@ -580,6 +581,7 @@
   const driveSyncBtn = $('driveSyncBtn');
   const driveSyncStatusEl = $('driveSyncStatus');
   const pickAudioFolderBtn = $('pickAudioFolderBtn');
+  const changeAudioFolderBtn = $('changeAudioFolderBtn');
   const audioFolderStatusEl = $('audioFolderStatus');
 
   // ---------------- Thème clair / sombre ----------------
@@ -1136,6 +1138,7 @@
   }
 
   function updateAudioFolderStatus() {
+    changeAudioFolderBtn.classList.toggle('hidden', !audioDirHandle);
     if (!audioDirHandle) {
       audioFolderStatusEl.textContent = 'Aucun dossier choisi — l\'audio reste seulement dans le navigateur.';
       return;
@@ -1159,7 +1162,9 @@
   pickAudioFolderBtn.addEventListener('click', async () => {
     try {
       if (audioDirHandle) {
-        // Dossier déjà choisi : ce clic ne sert qu'à redonner la permission.
+        // Dossier déjà choisi : ce clic ne sert qu'à redonner la permission
+        // (si le dossier a été déplacé/supprimé, utilise "Choisir un autre
+        // dossier" à côté pour en reprendre un nouveau).
         const perm = await audioDirHandle.requestPermission({ mode: 'readwrite' });
         if (perm === 'granted') { updateAudioFolderStatus(); return; }
       }
@@ -1169,6 +1174,21 @@
       updateAudioFolderStatus();
     } catch (e) {
       // L'utilisateur a annulé la sélection : rien à faire.
+    }
+  });
+
+  // Toujours ouvrir le sélecteur, même si un dossier est déjà connecté : sert
+  // à en reprendre un nouveau quand l'ancien a été déplacé, renommé ou
+  // supprimé (le bouton principal ci-dessus ne fait alors que redemander la
+  // permission sur l'ancien handle, sans jamais rouvrir le sélecteur).
+  changeAudioFolderBtn.addEventListener('click', async () => {
+    try {
+      const handle = await window.showDirectoryPicker({ id: 'souffleur-audio', mode: 'readwrite' });
+      audioDirHandle = handle;
+      await saveAudioDirHandle(handle);
+      updateAudioFolderStatus();
+    } catch (e) {
+      // Annulé : rien à faire.
     }
   });
 
