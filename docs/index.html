@@ -331,6 +331,7 @@
         <div class="controls">
           <button id="stopBtn" class="secondary">Terminer la réunion</button>
           <button id="muteMicBtn" class="secondary" type="button">🎙️ Couper le micro</button>
+          <button id="resumeSysAudioBtn" class="secondary hidden" type="button">🔁 Repartager le son système</button>
           <label style="display:flex; align-items:center; gap:6px; color:var(--text); margin:0;">
             <input type="checkbox" id="translateEnabledLive" style="width:auto;" />
             🌐 Traduire en direct
@@ -571,6 +572,7 @@
   const translateEnabledEl = $('translateEnabled');
   const translateEnabledLiveEl = $('translateEnabledLive');
   const muteMicBtn = $('muteMicBtn');
+  const resumeSysAudioBtn = $('resumeSysAudioBtn');
   const meetingLanguageEl = $('meetingLanguage');
   const meetingLanguageLiveEl = $('meetingLanguageLive');
   const driveUrlEl = $('driveUrl');
@@ -1395,6 +1397,7 @@
   let micConnected = false;
   let audioDestination = null; // noeud de sortie du mixage micro+système (fichier téléchargeable)
   let micSourceNode = null; // noeud d'entrée du micro courant dans ce mixage, pour pouvoir le remplacer
+  let sysSourceNode = null; // idem côté son système
   let meetingLanguage = 'multi'; // 'multi' (auto FR/EN), 'fr' ou 'en'
   let revealedLive = false;
   let interimDivs = {}; // par speakerKey
@@ -1513,28 +1516,37 @@
     const sysParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&diarize=true';
     const micParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true';
 
-    if (sysStream) {
-      wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
-      wsSys.binaryType = 'arraybuffer';
-      wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); };
-      wsSys.onmessage = (evt) => {
-        try {
-          const msg = JSON.parse(evt.data);
-          const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
-          if (!alt) return;
-          const text = alt.transcript || '';
-          if (!text) return;
-          const idx = dominantSpeakerIndex(alt.words);
-          handleTranscript(text, !!msg.is_final, alt.confidence, 'other:' + idx);
-        } catch (e) { /* ignore non-JSON frames */ }
-      };
-      wsSys.onerror = () => setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err');
-      wsSys.onclose = () => {
-        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
-      };
-    }
-
+    if (sysStream) openSysSocket(sysParams, dgKey);
     if (micConnected) openMicSocket(micParams, dgKey);
+  }
+
+  // Ouvre uniquement le socket Deepgram côté son système, sur le sysStream
+  // courant. Séparé pour pouvoir le relancer seul (repartage en cours de
+  // réunion) sans toucher au micro.
+  function openSysSocket(sysParams, dgKey) {
+    if (wsSys) { try { wsSys.onclose = null; wsSys.close(); } catch (e) {} wsSys = null; }
+    if (sysRecorder) { try { sysRecorder.stop(); } catch (e) {} sysRecorder = null; }
+    sysParams = sysParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true&diarize=true');
+    dgKey = dgKey || deepgramKeyEl.value.trim();
+    if (!dgKey || !sysStream) return;
+    wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
+    wsSys.binaryType = 'arraybuffer';
+    wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); };
+    wsSys.onmessage = (evt) => {
+      try {
+        const msg = JSON.parse(evt.data);
+        const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
+        if (!alt) return;
+        const text = alt.transcript || '';
+        if (!text) return;
+        const idx = dominantSpeakerIndex(alt.words);
+        handleTranscript(text, !!msg.is_final, alt.confidence, 'other:' + idx);
+      } catch (e) { /* ignore non-JSON frames */ }
+    };
+    wsSys.onerror = () => setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err');
+    wsSys.onclose = () => {
+      if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
+    };
   }
 
   // Ouvre uniquement le socket Deepgram côté micro, sur le micStream courant.
@@ -1624,6 +1636,63 @@
     }
   });
 
+  // Surveille la fin de la piste de son système (partage d'écran/audio) : un
+  // vrai clic sur "Arrêter le partage" ET un simple glitch matériel (ex. un
+  // casque Bluetooth qui se déconnecte pendant qu'on partage l'audio système)
+  // déclenchent le même événement 'ended', impossible à distinguer de façon
+  // fiable. On ne termine donc plus jamais la réunion automatiquement dans ce
+  // cas : on bascule sur le micro seul et on propose de repartager.
+  function watchDisplayAudioTracks() {
+    if (!sysStream) return;
+    sysStream.getAudioTracks().forEach((t) => {
+      t.addEventListener('ended', handleDisplayAudioEnded, { once: true });
+    });
+  }
+
+  function handleDisplayAudioEnded() {
+    if (liveView.classList.contains('hidden')) return; // réunion déjà terminée
+    if (!sysStream) return; // déjà géré
+    if (wsSys) { try { wsSys.onclose = null; wsSys.close(); } catch (e) {} wsSys = null; }
+    if (sysRecorder) { try { sysRecorder.stop(); } catch (e) {} sysRecorder = null; }
+    try { sysSourceNode && sysSourceNode.disconnect(); } catch (e) {}
+    sysSourceNode = null;
+    sysStream = null;
+    resumeSysAudioBtn.classList.remove('hidden');
+    setStatus(
+      'Partage d\'écran/son système interrompu (casque débranché ou partage arrêté) — ' +
+      'la réunion continue avec le micro seul. Clique sur "🔁 Repartager le son système" pour le relancer.',
+      'warn'
+    );
+  }
+
+  // Relance le partage d'écran/audio système en cours de réunion, sans rien
+  // couper : nécessite un geste utilisateur (clic), getDisplayMedia l'exige.
+  resumeSysAudioBtn.addEventListener('click', async () => {
+    try {
+      const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const audioTracks = display.getAudioTracks();
+      if (audioTracks.length === 0) {
+        display.getTracks().forEach((t) => t.stop());
+        setStatus('Aucun son partagé — relance et coche "Partager l\'audio système" (Tout l\'écran).', 'err');
+        return;
+      }
+      display.getVideoTracks().forEach((t) => t.stop());
+      if (displayStream) { try { displayStream.getTracks().forEach((t) => t.stop()); } catch (e) {} }
+      displayStream = display;
+      sysStream = new MediaStream(audioTracks);
+      if (audioCtx && audioDestination) {
+        sysSourceNode = audioCtx.createMediaStreamSource(sysStream);
+        sysSourceNode.connect(audioDestination);
+      }
+      watchDisplayAudioTracks();
+      openSysSocket();
+      resumeSysAudioBtn.classList.add('hidden');
+      setStatus('Son système repartagé — transcription des autres intervenants relancée.', 'ok');
+    } catch (e) {
+      setStatus('Repartage annulé ou refusé : ' + e.message, 'err');
+    }
+  });
+
   async function startMeeting(withSystemAudio) {
     const dgKey = deepgramKeyEl.value.trim();
     if (!dgKey) {
@@ -1636,6 +1705,7 @@
     micMuted = false;
     muteMicBtn.textContent = '🎙️ Couper le micro';
     muteMicBtn.classList.remove('danger-active');
+    resumeSysAudioBtn.classList.add('hidden');
     meetingLanguage = meetingLanguageEl.value || 'multi';
     meetingLanguageLiveEl.value = meetingLanguage;
     revealedLive = false;
@@ -1680,15 +1750,15 @@
       const destination = audioCtx.createMediaStreamDestination();
       audioDestination = destination;
       micSourceNode = null;
-      if (sysStream) audioCtx.createMediaStreamSource(sysStream).connect(destination);
+      sysSourceNode = null;
+      if (sysStream) { sysSourceNode = audioCtx.createMediaStreamSource(sysStream); sysSourceNode.connect(destination); }
       if (micConnected) { micSourceNode = audioCtx.createMediaStreamSource(micStream); micSourceNode.connect(destination); }
       mediaStream = destination.stream;
 
       recordedChunks = [];
       connectDeepgramSockets();
       if (micConnected) watchMicTracks();
-
-      if (displayStream) displayStream.getTracks().forEach((t) => t.addEventListener('ended', endMeeting));
+      if (sysStream) watchDisplayAudioTracks();
     } catch (e) {
       setStatus('Capture annulée ou refusée : ' + e.message, 'err');
     }
@@ -2001,7 +2071,8 @@
     try { audioCtx && audioCtx.state !== 'closed' && audioCtx.close(); } catch (e) {}
     try { micRecorder && micRecorder.state !== 'inactive' && micRecorder.stop(); } catch (e) {}
     try { sysRecorder && sysRecorder.state !== 'inactive' && sysRecorder.stop(); } catch (e) {}
-    displayStream = null; micStream = null; audioCtx = null; audioDestination = null; micSourceNode = null;
+    displayStream = null; micStream = null; audioCtx = null; audioDestination = null; micSourceNode = null; sysSourceNode = null;
+    resumeSysAudioBtn.classList.add('hidden');
     try { wsSys && wsSys.readyState === WebSocket.OPEN && wsSys.close(); } catch (e) {}
     try { wsMic && wsMic.readyState === WebSocket.OPEN && wsMic.close(); } catch (e) {}
     micConnected = false;
