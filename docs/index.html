@@ -1393,6 +1393,8 @@
   let sysStream = null;
   let displayStream = null;
   let micConnected = false;
+  let audioDestination = null; // noeud de sortie du mixage micro+système (fichier téléchargeable)
+  let micSourceNode = null; // noeud d'entrée du micro courant dans ce mixage, pour pouvoir le remplacer
   let meetingLanguage = 'multi'; // 'multi' (auto FR/EN), 'fr' ou 'en'
   let revealedLive = false;
   let interimDivs = {}; // par speakerKey
@@ -1532,29 +1534,95 @@
       };
     }
 
-    if (micConnected) {
-      wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + micParams, ['token', dgKey]);
-      wsMic.binaryType = 'arraybuffer';
-      wsMic.onopen = () => {
-        revealLiveOnce();
-        micRecorder = startSourceRecorder(new MediaStream(micStream.getAudioTracks()), wsMic);
-      };
-      wsMic.onmessage = (evt) => {
-        try {
-          const msg = JSON.parse(evt.data);
-          const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
-          if (!alt) return;
-          const text = alt.transcript || '';
-          if (!text) return;
-          handleTranscript(text, !!msg.is_final, alt.confidence, 'me');
-        } catch (e) { /* ignore non-JSON frames */ }
-      };
-      wsMic.onerror = () => setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err');
-      wsMic.onclose = () => {
-        if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (micro) fermée.', 'warn');
-      };
-    }
+    if (micConnected) openMicSocket(micParams, dgKey);
   }
+
+  // Ouvre uniquement le socket Deepgram côté micro, sur le micStream courant.
+  // Séparé de connectDeepgramSockets() pour pouvoir le relancer seul quand on
+  // bascule sur un autre micro (casque débranché en cours de réunion), sans
+  // toucher au flux système ni mettre fin à la réunion.
+  function openMicSocket(micParams, dgKey) {
+    if (wsMic) { try { wsMic.onclose = null; wsMic.close(); } catch (e) {} wsMic = null; }
+    if (micRecorder) { try { micRecorder.stop(); } catch (e) {} micRecorder = null; }
+    micParams = micParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true');
+    dgKey = dgKey || deepgramKeyEl.value.trim();
+    if (!dgKey) return;
+    wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + micParams, ['token', dgKey]);
+    wsMic.binaryType = 'arraybuffer';
+    wsMic.onopen = () => {
+      revealLiveOnce();
+      micRecorder = startSourceRecorder(new MediaStream(micStream.getAudioTracks()), wsMic);
+    };
+    wsMic.onmessage = (evt) => {
+      try {
+        const msg = JSON.parse(evt.data);
+        const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
+        if (!alt) return;
+        const text = alt.transcript || '';
+        if (!text) return;
+        handleTranscript(text, !!msg.is_final, alt.confidence, 'me');
+      } catch (e) { /* ignore non-JSON frames */ }
+    };
+    wsMic.onerror = () => setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err');
+    wsMic.onclose = () => {
+      if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (micro) fermée.', 'warn');
+    };
+  }
+
+  // Surveille la fin (physique) des pistes du micro courant — ex. casque
+  // Bluetooth/USB débranché en cours de réunion — pour basculer automatiquement
+  // sur le micro par défaut de l'appareil, sans jamais couper la réunion.
+  function watchMicTracks() {
+    if (!micStream) return;
+    micStream.getAudioTracks().forEach((t) => {
+      t.addEventListener('ended', () => reacquireMic('Micro déconnecté'), { once: true });
+    });
+  }
+
+  let micReacquiring = false;
+  async function reacquireMic(reason) {
+    if (micReacquiring) return;
+    if (liveView.classList.contains('hidden')) return; // réunion déjà terminée, rien à faire
+    micReacquiring = true;
+    setStatus(reason + ' — bascule automatique sur le micro par défaut de l\'appareil...', 'warn');
+    try {
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: { ideal: true },
+          echoCancellationType: { ideal: 'system' },
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      try { micStream && micStream.getAudioTracks().forEach((t) => t.stop()); } catch (e) {}
+      micStream = newStream;
+      micConnected = true;
+      try { micSourceNode && micSourceNode.disconnect(); } catch (e) {}
+      if (audioCtx && audioDestination) {
+        micSourceNode = audioCtx.createMediaStreamSource(micStream);
+        micSourceNode.connect(audioDestination);
+      }
+      watchMicTracks();
+      openMicSocket();
+      setStatus('Micro basculé sur l\'appareil par défaut — transcription "Moi" toujours active.', 'ok');
+    } catch (e) {
+      micConnected = false;
+      micStream = null;
+      setStatus('Micro indisponible (' + e.message + '). La réunion continue (son système seul si actif).', 'err');
+    }
+    micReacquiring = false;
+  }
+
+  // Filet de sécurité : si l'événement 'ended' de la piste n'arrive pas
+  // (comportement variable selon navigateur/OS), un changement de périphérique
+  // détecté pendant que le micro est censé être connecté déclenche aussi
+  // une vérification.
+  navigator.mediaDevices.addEventListener('devicechange', () => {
+    if (liveView.classList.contains('hidden')) return;
+    if (micConnected && micStream && micStream.getAudioTracks().every((t) => t.readyState === 'ended')) {
+      reacquireMic('Changement de périphérique audio détecté');
+    }
+  });
 
   async function startMeeting(withSystemAudio) {
     const dgKey = deepgramKeyEl.value.trim();
@@ -1610,12 +1678,15 @@
       // réunion — jamais envoyé à Deepgram.
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const destination = audioCtx.createMediaStreamDestination();
+      audioDestination = destination;
+      micSourceNode = null;
       if (sysStream) audioCtx.createMediaStreamSource(sysStream).connect(destination);
-      if (micConnected) audioCtx.createMediaStreamSource(micStream).connect(destination);
+      if (micConnected) { micSourceNode = audioCtx.createMediaStreamSource(micStream); micSourceNode.connect(destination); }
       mediaStream = destination.stream;
 
       recordedChunks = [];
       connectDeepgramSockets();
+      if (micConnected) watchMicTracks();
 
       if (displayStream) displayStream.getTracks().forEach((t) => t.addEventListener('ended', endMeeting));
     } catch (e) {
@@ -1930,7 +2001,7 @@
     try { audioCtx && audioCtx.state !== 'closed' && audioCtx.close(); } catch (e) {}
     try { micRecorder && micRecorder.state !== 'inactive' && micRecorder.stop(); } catch (e) {}
     try { sysRecorder && sysRecorder.state !== 'inactive' && sysRecorder.stop(); } catch (e) {}
-    displayStream = null; micStream = null; audioCtx = null;
+    displayStream = null; micStream = null; audioCtx = null; audioDestination = null; micSourceNode = null;
     try { wsSys && wsSys.readyState === WebSocket.OPEN && wsSys.close(); } catch (e) {}
     try { wsMic && wsMic.readyState === WebSocket.OPEN && wsMic.close(); } catch (e) {}
     micConnected = false;
