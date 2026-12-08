@@ -1365,6 +1365,16 @@
   }
 
   // ---- Discussions "Standard" : lire/lister/créer les dossiers Drive ----
+  // Le script Apps Script encore déployé peut être une ancienne version qui
+  // ne connaît pas les modes "standard" (list_standard/create_standard/...) :
+  // dans ce cas il répond quand même, sans "error", mais avec la réponse
+  // générique Daijour habituelle (reconnaissable à son champ "baseUpdated").
+  // Sans cette vérification, l'appli croirait à tort que l'action a réussi.
+  function assertStandardModeSupported_(data) {
+    if (data && Object.prototype.hasOwnProperty.call(data, 'baseUpdated')) {
+      throw new Error('Le script Apps Script déployé n\'est pas à jour pour "Standard" — colle la dernière version du script et redéploie une nouvelle version (Déployer > Gérer les déploiements > crayon > Nouvelle version).');
+    }
+  }
   async function fetchStandardFoldersFromDrive() {
     const cfg = driveConfig();
     if (!cfg) return [];
@@ -1373,7 +1383,9 @@
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (data.error) throw new Error(data.error);
-    return data.folders || [];
+    assertStandardModeSupported_(data);
+    if (!Array.isArray(data.folders)) throw new Error('Réponse inattendue du script Apps Script (pas de champ "folders").');
+    return data.folders;
   }
   async function createStandardFolderInDrive(name) {
     const cfg = driveConfig();
@@ -1384,6 +1396,8 @@
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (data.error) throw new Error(data.error);
+    assertStandardModeSupported_(data);
+    if (!data.ok) throw new Error('Réponse inattendue du script Apps Script (création du dossier non confirmée).');
     return data;
   }
   // Lit tout ce qu'il y a dans Standard/<name> sur Drive et le concatène
@@ -1397,10 +1411,12 @@
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (data.error) throw new Error(data.error);
+    assertStandardModeSupported_(data);
+    if (!Array.isArray(data.files)) throw new Error('Réponse inattendue du script Apps Script (pas de champ "files").');
     const KB_CHAR_BUDGET = 4000;
     let chars = 0;
     const parts = [];
-    (data.files || []).forEach((f) => {
+    data.files.forEach((f) => {
       if (!(f.text || '').trim() || chars >= KB_CHAR_BUDGET) return;
       const part = '## ' + f.path + (f.modified ? ' (modifié le ' + f.modified + ')' : '') + '\n' + f.text;
       parts.push(part);
@@ -1419,6 +1435,8 @@
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (data.error) throw new Error(data.error);
+    assertStandardModeSupported_(data);
+    if (!data.ok) throw new Error('Réponse inattendue du script Apps Script (suppression non confirmée).');
     return data;
   }
 
