@@ -861,39 +861,29 @@
   // Même principe que Daijour (cartes + "+Ajouter"), mais sans sujet, et
   // avec sa propre base de connaissance par discussion (standardKb), pour
   // que rien ne se mélange avec le contexte Daijour (glossaire, base Drive).
+  // Rend les cartes à partir de standardDiscussions (liste locale, servant
+  // de cache/secours). refreshStandardDiscussionsFromDrive() la met à jour
+  // depuis le dossier Drive "Standard" quand la synchro est configurée.
   function renderStandardDiscussionCards() {
     standardDiscussionCardsEl.innerHTML = '';
     if (!standardDiscussions.length) {
-      standardDiscussionCardsEl.innerHTML = '<div class="hint">Aucune discussion pour l\'instant — ajoute-la ci-dessous.</div>';
+      standardDiscussionCardsEl.innerHTML = '<div class="hint">Aucune discussion pour l\'instant — ajoute-la ci-dessous' +
+        (driveConfig() ? ' (elle sera créée comme dossier dans Drive &gt; Standard)' : '') + '.</div>';
       return;
     }
     standardDiscussions.forEach((item) => {
       const card = document.createElement('div');
       card.className = 'card' + (item.name === selectedStandardDiscussion ? ' selected' : '');
       card.innerHTML = '<h4>' + escapeHtml(item.name) + '</h4>';
-      card.addEventListener('click', () => {
-        selectedStandardDiscussion = item.name;
-        topicInput.value = item.name;
-        standardDiscussionCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
-        card.classList.add('selected');
-        renderStandardKbStatus();
-        renderStandardHistory(item.name);
-        standardKbWrap.classList.remove('hidden');
-        standardHistoryWrap.classList.remove('hidden');
-      });
+      card.addEventListener('click', () => selectStandardDiscussion(item.name));
       standardDiscussionCardsEl.appendChild(card);
     });
   }
-  addStandardDiscussionBtn.addEventListener('click', () => {
-    const name = newStandardDiscussionInput.value.trim();
-    if (!name) return;
-    if (!standardDiscussions.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
-      standardDiscussions.push({ id: 'std_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), name });
-      saveStandardDiscussions();
-    }
-    newStandardDiscussionInput.value = '';
-    renderStandardDiscussionCards();
-    // Sélectionne directement la discussion qu'on vient d'ajouter/retrouvée.
+  // Sélectionne une discussion standard : affiche tout de suite ce qu'on a
+  // en local, puis, si Drive est configuré, relit le dossier
+  // Standard/<nom> sur Drive pour être sûr d'avoir la dernière version de
+  // ce qui y a été déposé — "avant la réunion, il lit tout le répertoire".
+  async function selectStandardDiscussion(name) {
     selectedStandardDiscussion = name;
     topicInput.value = name;
     standardDiscussionCardsEl.querySelectorAll('.card').forEach((c) => {
@@ -903,6 +893,59 @@
     renderStandardHistory(name);
     standardKbWrap.classList.remove('hidden');
     standardHistoryWrap.classList.remove('hidden');
+    if (driveConfig()) {
+      standardKbStatusEl.textContent = 'Lecture du dossier Drive "Standard/' + name + '"...';
+      try {
+        await readStandardFolderFromDrive(name);
+      } catch (e) {
+        standardKbStatusEl.textContent = 'Erreur de lecture Drive : ' + e.message;
+        return;
+      }
+      renderStandardKbStatus();
+    }
+  }
+  // Récupère la liste réelle des dossiers sous Drive > Standard (si la
+  // synchro est configurée) et la fusionne avec la liste locale, sans
+  // perdre les discussions ajoutées hors-ligne.
+  async function refreshStandardDiscussionsFromDrive() {
+    if (!driveConfig()) return;
+    let names;
+    try {
+      names = await fetchStandardFoldersFromDrive();
+    } catch (e) {
+      driveSyncStatusEl.textContent = 'Erreur de lecture des discussions standard : ' + e.message;
+      return;
+    }
+    const known = new Set(standardDiscussions.map((d) => d.name.toLowerCase()));
+    let added = 0;
+    names.forEach((name) => {
+      if (known.has(name.toLowerCase())) return;
+      standardDiscussions.push({ id: 'std_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), name });
+      known.add(name.toLowerCase());
+      added++;
+    });
+    if (added) saveStandardDiscussions();
+    renderStandardDiscussionCards();
+  }
+  addStandardDiscussionBtn.addEventListener('click', async () => {
+    const name = newStandardDiscussionInput.value.trim();
+    if (!name) return;
+    addStandardDiscussionBtn.disabled = true;
+    try {
+      if (driveConfig()) {
+        await createStandardFolderInDrive(name); // crée le dossier Drive s'il n'existe pas
+      }
+      if (!standardDiscussions.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
+        standardDiscussions.push({ id: 'std_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), name });
+        saveStandardDiscussions();
+      }
+      newStandardDiscussionInput.value = '';
+      renderStandardDiscussionCards();
+      await selectStandardDiscussion(name);
+    } catch (e) {
+      standardKbStatusEl.textContent = 'Erreur de création du dossier Drive : ' + e.message;
+    }
+    addStandardDiscussionBtn.disabled = false;
   });
   function renderStandardKbStatus() {
     const text = standardKb[selectedStandardDiscussion] || '';
@@ -924,6 +967,19 @@
       return;
     }
     renderStandardKbStatus();
+    // Si Drive est configuré, dépose aussi chaque fichier tel quel dans
+    // Standard/<discussion>, pour que ce soit visible/conservé sur Drive
+    // et pas seulement dans ce navigateur.
+    if (driveConfig()) {
+      const discussion = selectedStandardDiscussion;
+      Promise.all(files.map((f, i) =>
+        uploadTextToDrive(f.name, texts[i], { folder: 'standard', discussion: discussion })
+      )).then(() => {
+        standardKbStatusEl.textContent += ' (déposé aussi sur Drive)';
+      }).catch((e) => {
+        standardKbStatusEl.textContent += ' — échec dépôt Drive : ' + e.message;
+      });
+    }
     standardKbFileInput.value = '';
   });
   clearStandardKbBtn.addEventListener('click', () => {
@@ -1241,7 +1297,10 @@
     return (url && token) ? { url, token } : null;
   }
   const DRIVE_CHUNK_SIZE = 1800;
-  async function uploadTextToDrive(name, text) {
+  // extraParams (optionnel) : paramètres supplémentaires pour choisir la
+  // destination côté script, ex. { folder: 'standard', discussion: 'NAO / CV' }
+  // pour écrire dans Standard/<discussion> au lieu de Daijour/Réunions.
+  async function uploadTextToDrive(name, text, extraParams) {
     const cfg = driveConfig();
     if (!cfg) return;
     const chunks = [];
@@ -1250,11 +1309,15 @@
     }
     if (chunks.length === 0) chunks.push('');
     const sep = cfg.url.includes('?') ? '&' : '?';
+    let extra = '';
+    if (extraParams) {
+      Object.keys(extraParams).forEach((k) => { extra += '&' + k + '=' + encodeURIComponent(extraParams[k]); });
+    }
     for (let i = 0; i < chunks.length; i++) {
       const q = sep + 'token=' + encodeURIComponent(cfg.token) +
         '&mode=write&name=' + encodeURIComponent(name) +
         '&part=' + i + '&total=' + chunks.length +
-        '&text=' + encodeURIComponent(chunks[i]);
+        '&text=' + encodeURIComponent(chunks[i]) + extra;
       let ok = false, lastErr = null;
       for (let attempt = 0; attempt < 3 && !ok; attempt++) {
         if (attempt > 0) await new Promise((r) => setTimeout(r, attempt * 2000));
@@ -1268,6 +1331,52 @@
       }
       if (!ok) throw new Error('tranche ' + (i + 1) + '/' + chunks.length + ' : ' + lastErr.message);
     }
+  }
+
+  // ---- Discussions "Standard" : lire/lister/créer les dossiers Drive ----
+  async function fetchStandardFoldersFromDrive() {
+    const cfg = driveConfig();
+    if (!cfg) return [];
+    const sep = cfg.url.includes('?') ? '&' : '?';
+    const res = await fetch(cfg.url + sep + 'token=' + encodeURIComponent(cfg.token) + '&mode=list_standard');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    return data.folders || [];
+  }
+  async function createStandardFolderInDrive(name) {
+    const cfg = driveConfig();
+    if (!cfg) return null;
+    const sep = cfg.url.includes('?') ? '&' : '?';
+    const res = await fetch(cfg.url + sep + 'token=' + encodeURIComponent(cfg.token) +
+      '&mode=create_standard&name=' + encodeURIComponent(name));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    return data;
+  }
+  // Lit tout ce qu'il y a dans Standard/<name> sur Drive et le concatène
+  // (même logique de budget que la base Daijour) pour nourrir standardKb.
+  async function readStandardFolderFromDrive(name) {
+    const cfg = driveConfig();
+    if (!cfg) return;
+    const sep = cfg.url.includes('?') ? '&' : '?';
+    const res = await fetch(cfg.url + sep + 'token=' + encodeURIComponent(cfg.token) +
+      '&mode=read_standard&name=' + encodeURIComponent(name));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    const KB_CHAR_BUDGET = 4000;
+    let chars = 0;
+    const parts = [];
+    (data.files || []).forEach((f) => {
+      if (!(f.text || '').trim() || chars >= KB_CHAR_BUDGET) return;
+      const part = '## ' + f.path + (f.modified ? ' (modifié le ' + f.modified + ')' : '') + '\n' + f.text;
+      parts.push(part);
+      chars += part.length;
+    });
+    standardKb[name] = parts.join('\n\n');
+    saveStandardKb();
   }
 
   // ---------------- Audio des réunions dans un dossier sur le PC ----------------
@@ -1542,7 +1651,7 @@
       topicListWrap.classList.toggle('hidden', meetingType !== 'daijour');
       standardListWrap.classList.toggle('hidden', meetingType !== 'standard');
       if (meetingType === 'daijour') renderDiscussionCards();
-      if (meetingType === 'standard') renderStandardDiscussionCards();
+      if (meetingType === 'standard') { renderStandardDiscussionCards(); refreshStandardDiscussionsFromDrive(); }
     }
     if (n === 3) { stepChecklist.classList.remove('hidden'); stepDot3.classList.add('active'); }
   }
@@ -2541,7 +2650,13 @@
       entry.topic.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
 
     if (driveConfig()) {
-      uploadTextToDrive(baseName + '.md', claudeExportText()).then(() => {
+      // Réunion "standard" -> Standard/<discussion>. Réunion Daijour (ou
+      // standard sans discussion sélectionnée, cas rare) -> Daijour/Réunions
+      // comme avant.
+      const driveExtra = (meetingType === 'standard' && selectedStandardDiscussion)
+        ? { folder: 'standard', discussion: selectedStandardDiscussion }
+        : undefined;
+      uploadTextToDrive(baseName + '.md', claudeExportText(), driveExtra).then(() => {
         driveSyncStatusEl.textContent = 'Réunion envoyée sur Drive (' + baseName + '.md).';
       }).catch((e) => {
         driveSyncStatusEl.textContent = 'Échec de l\'envoi de la réunion sur Drive : ' + e.message;
