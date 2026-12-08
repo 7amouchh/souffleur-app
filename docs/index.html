@@ -287,6 +287,9 @@
             <input type="text" id="newStandardDiscussionInput" placeholder="Nouvelle discussion, ex : NAO / CV" style="flex:1;" />
             <button class="secondary small" id="addStandardDiscussionBtn" type="button">+ Ajouter</button>
           </div>
+          <div class="controls" id="standardDeleteWrap" style="margin-top:6px;" hidden>
+            <button class="secondary small" id="deleteStandardDiscussionBtn" type="button">Supprimer ce répertoire</button>
+          </div>
 
           <div id="standardKbWrap" class="hidden" style="margin-top:12px;">
             <label>Base de connaissance de cette discussion</label>
@@ -552,6 +555,8 @@
   const standardDiscussionCardsEl = $('standardDiscussionCards');
   const newStandardDiscussionInput = $('newStandardDiscussionInput');
   const addStandardDiscussionBtn = $('addStandardDiscussionBtn');
+  const standardDeleteWrap = $('standardDeleteWrap');
+  const deleteStandardDiscussionBtn = $('deleteStandardDiscussionBtn');
   const standardKbWrap = $('standardKbWrap');
   const standardKbFileInput = $('standardKbFileInput');
   const standardKbStatusEl = $('standardKbStatus');
@@ -869,6 +874,7 @@
     if (!standardDiscussions.length) {
       standardDiscussionCardsEl.innerHTML = '<div class="hint">Aucune discussion pour l\'instant — ajoute-la ci-dessous' +
         (driveConfig() ? ' (elle sera créée comme dossier dans Drive &gt; Standard)' : '') + '.</div>';
+      standardDeleteWrap.hidden = true;
       return;
     }
     standardDiscussions.forEach((item) => {
@@ -893,6 +899,7 @@
     renderStandardHistory(name);
     standardKbWrap.classList.remove('hidden');
     standardHistoryWrap.classList.remove('hidden');
+    standardDeleteWrap.hidden = false;
     if (driveConfig()) {
       standardKbStatusEl.textContent = 'Lecture du dossier Drive "Standard/' + name + '"...';
       try {
@@ -946,6 +953,30 @@
       standardKbStatusEl.textContent = 'Erreur de création du dossier Drive : ' + e.message;
     }
     addStandardDiscussionBtn.disabled = false;
+  });
+  deleteStandardDiscussionBtn.addEventListener('click', async () => {
+    const name = selectedStandardDiscussion;
+    if (!name) return;
+    if (!confirm('Supprimer définitivement le répertoire "' + name + '" (et tout son contenu dans Drive) ?')) return;
+    deleteStandardDiscussionBtn.disabled = true;
+    try {
+      if (driveConfig()) {
+        await deleteStandardFolderInDrive(name); // met le dossier Drive à la corbeille
+      }
+      standardDiscussions = standardDiscussions.filter((d) => d.name.toLowerCase() !== name.toLowerCase());
+      saveStandardDiscussions();
+      delete standardKb[name];
+      saveStandardKb();
+      selectedStandardDiscussion = '';
+      topicInput.value = '';
+      standardKbWrap.classList.add('hidden');
+      standardHistoryWrap.classList.add('hidden');
+      standardDeleteWrap.hidden = true;
+      renderStandardDiscussionCards();
+    } catch (e) {
+      standardKbStatusEl.textContent = 'Erreur de suppression du dossier Drive : ' + e.message;
+    }
+    deleteStandardDiscussionBtn.disabled = false;
   });
   function renderStandardKbStatus() {
     const text = standardKb[selectedStandardDiscussion] || '';
@@ -1377,6 +1408,18 @@
     });
     standardKb[name] = parts.join('\n\n');
     saveStandardKb();
+  }
+  // Supprime (corbeille) le dossier Standard/<name> sur Drive.
+  async function deleteStandardFolderInDrive(name) {
+    const cfg = driveConfig();
+    if (!cfg) return;
+    const sep = cfg.url.includes('?') ? '&' : '?';
+    const res = await fetch(cfg.url + sep + 'token=' + encodeURIComponent(cfg.token) +
+      '&mode=delete_standard&name=' + encodeURIComponent(name));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    return data;
   }
 
   // ---------------- Audio des réunions dans un dossier sur le PC ----------------
