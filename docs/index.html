@@ -278,6 +278,31 @@
             <div id="subjectHistoryList"></div>
           </div>
         </div>
+
+        <div id="standardListWrap" class="hidden">
+          <label>Discussion (hors Daijour)</label>
+          <div class="hint">Choisis une discussion existante ou crée-en une nouvelle (ex : "NAO / CV", "Entretien X"). Isolée du contexte Daijour : aucun terme ni base Daijour n'est utilisé ici, seulement ce que tu mets pour cette discussion précise.</div>
+          <div class="cards" id="standardDiscussionCards"></div>
+          <div class="row" style="margin-top:6px;">
+            <input type="text" id="newStandardDiscussionInput" placeholder="Nouvelle discussion, ex : NAO / CV" style="flex:1;" />
+            <button class="secondary small" id="addStandardDiscussionBtn" type="button">+ Ajouter</button>
+          </div>
+
+          <div id="standardKbWrap" class="hidden" style="margin-top:12px;">
+            <label>Base de connaissance de cette discussion</label>
+            <div class="hint">Dépose ici les fichiers texte (.txt, .md) utiles pour CETTE discussion uniquement (notes, CV, points à défendre...). Ils s'ajoutent à ce qui a déjà été déposé pour cette discussion.</div>
+            <input type="file" id="standardKbFileInput" accept=".txt,.md,.markdown" multiple />
+            <div class="hint" id="standardKbStatus" style="margin-top:6px;">Aucune base déposée pour cette discussion.</div>
+            <div class="controls">
+              <button class="secondary small" id="clearStandardKbBtn">Retirer la base de cette discussion</button>
+            </div>
+          </div>
+
+          <div id="standardHistoryWrap" class="hidden" style="margin-top:12px;">
+            <label>Réunions précédentes sur cette discussion</label>
+            <div id="standardHistoryList"></div>
+          </div>
+        </div>
         <label>Sujet / titre</label>
         <input type="text" id="topicInput" placeholder="Ex : Point archi du jeudi" />
         <label>Notes de préparation / contexte (optionnel)</label>
@@ -523,6 +548,16 @@
   const newDiscussionSubjectEl = $('newDiscussionSubject');
   const addDiscussionBtn = $('addDiscussionBtn');
   const resetDiscussionsBtn = $('resetDiscussionsBtn');
+  const standardListWrap = $('standardListWrap');
+  const standardDiscussionCardsEl = $('standardDiscussionCards');
+  const newStandardDiscussionInput = $('newStandardDiscussionInput');
+  const addStandardDiscussionBtn = $('addStandardDiscussionBtn');
+  const standardKbWrap = $('standardKbWrap');
+  const standardKbFileInput = $('standardKbFileInput');
+  const standardKbStatusEl = $('standardKbStatus');
+  const clearStandardKbBtn = $('clearStandardKbBtn');
+  const standardHistoryWrap = $('standardHistoryWrap');
+  const standardHistoryListEl = $('standardHistoryList');
   const cardDaijour = $('cardDaijour');
   const cardStandard = $('cardStandard');
   const startBtn = $('startBtn');
@@ -607,6 +642,13 @@
   let daijourDiscussions = []; // {id, name, subject} — gérées par l'utilisateur, persistées en localStorage
   let selectedDaijourSubjects = []; // sujet(s) de la discussion choisie (déduits automatiquement, une discussion peut toucher plusieurs sujets)
   let selectedDaijourDiscussion = '';
+  // Discussions "hors Daijour" (entretiens, points ponctuels...) : même
+  // principe de sélection que Daijour (+Ajouter), mais sans notion de
+  // sujet. Chacune a sa propre base de connaissance (standardKb) et son
+  // propre historique, complètement isolés du contexte Daijour.
+  let standardDiscussions = []; // {id, name}
+  let selectedStandardDiscussion = '';
+  let standardKb = {}; // { [discussionName]: texte concaténé des fichiers déposés pour cette discussion }
   let triggerKeywords = [];
   let actions = [];
   let glossary = []; // [{term, def}]
@@ -815,6 +857,112 @@
   populateNewDiscussionSubjectOptions();
   renderDiscussionCards();
 
+  // ---------------- Discussions "standard" (hors Daijour) ----------------
+  // Même principe que Daijour (cartes + "+Ajouter"), mais sans sujet, et
+  // avec sa propre base de connaissance par discussion (standardKb), pour
+  // que rien ne se mélange avec le contexte Daijour (glossaire, base Drive).
+  function renderStandardDiscussionCards() {
+    standardDiscussionCardsEl.innerHTML = '';
+    if (!standardDiscussions.length) {
+      standardDiscussionCardsEl.innerHTML = '<div class="hint">Aucune discussion pour l\'instant — ajoute-la ci-dessous.</div>';
+      return;
+    }
+    standardDiscussions.forEach((item) => {
+      const card = document.createElement('div');
+      card.className = 'card' + (item.name === selectedStandardDiscussion ? ' selected' : '');
+      card.innerHTML = '<h4>' + escapeHtml(item.name) + '</h4>';
+      card.addEventListener('click', () => {
+        selectedStandardDiscussion = item.name;
+        topicInput.value = item.name;
+        standardDiscussionCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
+        card.classList.add('selected');
+        renderStandardKbStatus();
+        renderStandardHistory(item.name);
+        standardKbWrap.classList.remove('hidden');
+        standardHistoryWrap.classList.remove('hidden');
+      });
+      standardDiscussionCardsEl.appendChild(card);
+    });
+  }
+  addStandardDiscussionBtn.addEventListener('click', () => {
+    const name = newStandardDiscussionInput.value.trim();
+    if (!name) return;
+    if (!standardDiscussions.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
+      standardDiscussions.push({ id: 'std_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), name });
+      saveStandardDiscussions();
+    }
+    newStandardDiscussionInput.value = '';
+    renderStandardDiscussionCards();
+    // Sélectionne directement la discussion qu'on vient d'ajouter/retrouvée.
+    selectedStandardDiscussion = name;
+    topicInput.value = name;
+    standardDiscussionCardsEl.querySelectorAll('.card').forEach((c) => {
+      c.classList.toggle('selected', c.querySelector('h4').textContent === name);
+    });
+    renderStandardKbStatus();
+    renderStandardHistory(name);
+    standardKbWrap.classList.remove('hidden');
+    standardHistoryWrap.classList.remove('hidden');
+  });
+  function renderStandardKbStatus() {
+    const text = standardKb[selectedStandardDiscussion] || '';
+    standardKbStatusEl.textContent = text.trim()
+      ? 'Base de "' + selectedStandardDiscussion + '" : ' + Math.round(text.length / 1000) + ' k caractères.'
+      : 'Aucune base déposée pour cette discussion.';
+  }
+  standardKbFileInput.addEventListener('change', async () => {
+    const files = Array.from(standardKbFileInput.files || []);
+    if (files.length === 0 || !selectedStandardDiscussion) return;
+    const texts = await Promise.all(files.map((f) => f.text()));
+    const existing = standardKb[selectedStandardDiscussion] || '';
+    const added = texts.join('\n\n---\n\n');
+    standardKb[selectedStandardDiscussion] = existing ? (existing + '\n\n---\n\n' + added) : added;
+    try {
+      saveStandardKb();
+    } catch (e) {
+      standardKbStatusEl.textContent = 'Erreur : fichier(s) trop volumineux pour le stockage local.';
+      return;
+    }
+    renderStandardKbStatus();
+    standardKbFileInput.value = '';
+  });
+  clearStandardKbBtn.addEventListener('click', () => {
+    if (!selectedStandardDiscussion) return;
+    delete standardKb[selectedStandardDiscussion];
+    saveStandardKb();
+    renderStandardKbStatus();
+  });
+  function renderStandardHistory(discussionName) {
+    const hist = loadHistory().filter((m) => m.type === 'standard' && subjectMatchesTopic(m.topic, discussionName));
+    standardHistoryListEl.innerHTML = '';
+    if (!hist.length) {
+      standardHistoryListEl.innerHTML = '<div class="hint">Aucune réunion précédente pour l\'instant sur "' + escapeHtml(discussionName) + '".</div>';
+      return;
+    }
+    hist.forEach((m) => {
+      const row = document.createElement('div');
+      row.className = 'history-item';
+      const d = new Date(m.date).toLocaleDateString('fr-FR');
+      const snippet = (m.summary && m.summary.trim())
+        || (m.correctedText && m.correctedText.trim())
+        || (m.lines || []).map((l) => l.text).join(' ');
+      row.innerHTML =
+        '<div class="title">' + escapeHtml(d) + '</div>' +
+        '<div class="meta">' + escapeHtml((snippet || '').slice(0, 160)) + ((snippet || '').length > 160 ? '…' : '') + '</div>';
+      standardHistoryListEl.appendChild(row);
+    });
+  }
+  // Contexte IA pour une discussion standard : historique local de CETTE
+  // discussion uniquement (pas d'élargissement par "sujet" — ça n'existe
+  // pas hors Daijour).
+  function getStandardDiscussionContext(topic) {
+    if (!topic) return '';
+    const hist = loadHistory().filter((m) => m.type === 'standard' && subjectMatchesTopic(m.topic, topic));
+    if (!hist.length) return '';
+    return historyToContextText(hist, CTX_PART_BUDGET);
+  }
+  renderStandardDiscussionCards();
+
   // ---------------- Config / persistence ----------------
   function loadConfig() {
     try {
@@ -846,12 +994,24 @@
     try {
       daijourDiscussions = JSON.parse(localStorage.getItem('souffleur_web_daijour_discussions') || '[]');
     } catch (e) { daijourDiscussions = []; }
+    try {
+      standardDiscussions = JSON.parse(localStorage.getItem('souffleur_web_standard_discussions') || '[]');
+    } catch (e) { standardDiscussions = []; }
+    try {
+      standardKb = JSON.parse(localStorage.getItem('souffleur_web_standard_kb') || '{}');
+    } catch (e) { standardKb = {}; }
     renderKeywordChips();
     renderGlossary();
     renderKbStatus();
   }
   function saveDaijourDiscussions() {
     try { localStorage.setItem('souffleur_web_daijour_discussions', JSON.stringify(daijourDiscussions)); } catch (e) {}
+  }
+  function saveStandardDiscussions() {
+    try { localStorage.setItem('souffleur_web_standard_discussions', JSON.stringify(standardDiscussions)); } catch (e) {}
+  }
+  function saveStandardKb() {
+    try { localStorage.setItem('souffleur_web_standard_kb', JSON.stringify(standardKb)); } catch (e) {}
   }
   function saveConfig() {
     try {
@@ -1035,6 +1195,11 @@
     return { text: historyToContextText(broadHist, CTX_PART_BUDGET), broadened: true };
   }
 
+  // Contexte IA : isolé par type de réunion. "Daijour" garde le glossaire
+  // DAIJOUR + la base de connaissance Daijour (importée/Drive). "Standard"
+  // n'utilise QUE la discussion standard sélectionnée (sa base déposée +
+  // son propre historique) — jamais le glossaire ni la base Daijour, pour
+  // ne plus faire remonter de noms/sujets Daijour hors contexte.
   function fullAiContext() {
     const parts = [];
     if (meetingType === 'daijour' && topicInput.value.trim()) {
@@ -1046,11 +1211,23 @@
         parts.push(label + '\n' + capText(subjectCtx, CTX_PART_BUDGET));
       }
     }
+    if (meetingType === 'standard' && topicInput.value.trim()) {
+      const stdHist = getStandardDiscussionContext(topicInput.value.trim());
+      if (stdHist) {
+        parts.push('Historique des réunions précédentes sur cette même discussion ("' + topicInput.value.trim() + '") :\n' + capText(stdHist, CTX_PART_BUDGET));
+      }
+      const stdKbText = (standardKb[selectedStandardDiscussion] || '').trim();
+      if (stdKbText) {
+        parts.push('Base de connaissance de cette discussion ("' + topicInput.value.trim() + '") :\n' + capText(stdKbText, CTX_PART_BUDGET));
+      }
+    }
     const ctx = contextEl.value.trim();
     if (ctx) parts.push(capText(ctx, CTX_PART_BUDGET));
-    if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + capText(glossaryToText(glossary), CTX_PART_BUDGET));
-    if (customKb.trim()) parts.push('Base de connaissance :\n' + capText(customKb.trim(), CTX_PART_BUDGET));
-    if (driveKbText.trim()) parts.push('Base de connaissance (Drive) :\n' + capText(driveKbText.trim(), CTX_PART_BUDGET));
+    if (meetingType === 'daijour') {
+      if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + capText(glossaryToText(glossary), CTX_PART_BUDGET));
+      if (customKb.trim()) parts.push('Base de connaissance :\n' + capText(customKb.trim(), CTX_PART_BUDGET));
+      if (driveKbText.trim()) parts.push('Base de connaissance (Drive) :\n' + capText(driveKbText.trim(), CTX_PART_BUDGET));
+    }
     return parts.join('\n\n');
   }
 
@@ -1363,7 +1540,9 @@
     if (n === 2) {
       stepTopic.classList.remove('hidden'); stepDot2.classList.add('active');
       topicListWrap.classList.toggle('hidden', meetingType !== 'daijour');
+      standardListWrap.classList.toggle('hidden', meetingType !== 'standard');
       if (meetingType === 'daijour') renderDiscussionCards();
+      if (meetingType === 'standard') renderStandardDiscussionCards();
     }
     if (n === 3) { stepChecklist.classList.remove('hidden'); stepDot3.classList.add('active'); }
   }
@@ -1533,11 +1712,25 @@
     // FR/EN, gère un changement de langue en cours de phrase), soit forcée
     // en fr/en si le choix automatique se trompe trop souvent.
     const langParam = 'language=' + meetingLanguage;
-    const sysParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&diarize=true';
-    const micParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true';
+    const keytermParam = buildKeytermsParam();
+    const sysParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&diarize=true' + keytermParam;
+    const micParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true' + keytermParam;
 
     if (sysStream) openSysSocket(sysParams, dgKey);
     if (micConnected) openMicSocket(micParams, dgKey);
+  }
+
+  // Boost STT : transforme le glossaire personnel (noms propres, sigles
+  // DAIJOUR type "BIDA", "Treussard", "PSTGR-662"...) en paramètres
+  // "keyterm" Deepgram (Nova-3), pour que la transcription reconnaisse
+  // mieux ces termes précis. Capé à 100 (limite Deepgram), ne reprend que
+  // le terme (pas la définition).
+  function buildKeytermsParam() {
+    if (!glossary.length) return '';
+    return glossary
+      .slice(0, 100)
+      .map((g) => '&keyterm=' + encodeURIComponent(g.term))
+      .join('');
   }
 
   // Ouvre uniquement le socket Deepgram côté son système, sur le sysStream
@@ -1546,7 +1739,7 @@
   function openSysSocket(sysParams, dgKey) {
     if (wsSys) { try { wsSys.onclose = null; wsSys.close(); } catch (e) {} wsSys = null; }
     if (sysRecorder) { try { sysRecorder.stop(); } catch (e) {} sysRecorder = null; }
-    sysParams = sysParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true&diarize=true');
+    sysParams = sysParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true&diarize=true' + buildKeytermsParam());
     dgKey = dgKey || deepgramKeyEl.value.trim();
     if (!dgKey || !sysStream) return;
     wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
@@ -1576,7 +1769,7 @@
   function openMicSocket(micParams, dgKey) {
     if (wsMic) { try { wsMic.onclose = null; wsMic.close(); } catch (e) {} wsMic = null; }
     if (micRecorder) { try { micRecorder.stop(); } catch (e) {} micRecorder = null; }
-    micParams = micParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true');
+    micParams = micParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true' + buildKeytermsParam());
     dgKey = dgKey || deepgramKeyEl.value.trim();
     if (!dgKey) return;
     wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + micParams, ['token', dgKey]);
