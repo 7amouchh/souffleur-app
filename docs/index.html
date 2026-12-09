@@ -415,7 +415,7 @@
           <div id="suggestions"><div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div></div>
         </div>
         <div class="panel" id="dashboardGlossaryPanel">
-          <h2>📖 Glossaire</h2>
+          <h2 id="dashboardGlossaryTitle">📖 Glossaire</h2>
           <div id="dashboardGlossaryList"></div>
         </div>
       </div>
@@ -613,6 +613,7 @@
   const answerLastBtn = $('answerLastBtn');
   const meetingClockEl = $('meetingClock');
   const dashboardGlossaryListEl = $('dashboardGlossaryList');
+  const dashboardGlossaryTitleEl = $('dashboardGlossaryTitle');
   const setupView = $('setupView');
   const liveView = $('liveView');
   const finalizeView = $('finalizeView');
@@ -1213,16 +1214,51 @@
     meetingClockIntervalId = null;
   }
 
-  // ---------------- Mode "tableau de bord" plein écran ----------------
+  // ---------------- Panneau "infos clés" du tableau de bord ----------------
+  // S'adapte au type de réunion : en Daijour, le glossaire (filtré sur ce
+  // qui a été mentionné récemment, sinon tout) ; en Standard, les infos
+  // clés de la discussion en cours (titres des documents déposés, sinon un
+  // extrait de leur contenu) — pas le glossaire Daijour, qui n'a rien à
+  // faire là.
   function renderDashboardGlossary() {
+    if (meetingType === 'standard') {
+      dashboardGlossaryTitleEl.textContent = '📌 Infos clés — ' + (selectedStandardDiscussion || 'discussion');
+      const kbText = (standardKb[selectedStandardDiscussion] || '').trim();
+      if (!selectedStandardDiscussion) {
+        dashboardGlossaryListEl.innerHTML = '<div class="hint">Aucune discussion sélectionnée.</div>';
+        return;
+      }
+      if (!kbText) {
+        dashboardGlossaryListEl.innerHTML = '<div class="hint">Aucune base déposée pour cette discussion.</div>';
+        return;
+      }
+      // readStandardFolderFromDrive() préfixe chaque fichier déposé par
+      // "## <nom du fichier>" : ça donne directement une liste de documents
+      // clés à afficher, plus utile qu'un mur de texte brut.
+      const headers = kbText.split('\n').filter((l) => l.startsWith('## ')).map((l) => l.replace(/^##\s*/, ''));
+      dashboardGlossaryListEl.innerHTML = headers.length
+        ? '<div class="hint" style="margin-bottom:6px;">Documents déposés pour cette discussion :</div>' +
+          headers.map((h) => '<div class="glossary-term">' + escapeHtml(h) + '</div>').join('')
+        : '<div class="hint">' + escapeHtml(kbText.slice(0, 600)) + (kbText.length > 600 ? '…' : '') + '</div>';
+      return;
+    }
+
+    dashboardGlossaryTitleEl.textContent = '📖 Glossaire';
     if (!glossary.length) {
       dashboardGlossaryListEl.innerHTML = '<div class="hint">Aucun terme dans le glossaire.</div>';
       return;
     }
-    dashboardGlossaryListEl.innerHTML = glossary.map((g) =>
-      '<div class="glossary-term">' + escapeHtml(g.term) + '</div>' +
-      (g.def ? '<div class="hint" style="margin:0 0 8px;">' + escapeHtml(g.def) + '</div>' : '<div style="margin-bottom:8px;"></div>')
-    ).join('');
+    // On ne montre que les termes effectivement mentionnés récemment dans
+    // la discussion (information "clé" pour CETTE réunion précise) ; s'il
+    // n'y en a aucun pour l'instant, on retombe sur la liste complète.
+    const mentioned = glossary.filter((g) => recentText.toLowerCase().includes(g.term.toLowerCase()));
+    const list = mentioned.length ? mentioned : glossary;
+    dashboardGlossaryListEl.innerHTML =
+      (mentioned.length ? '' : '<div class="hint" style="margin-bottom:6px;">Rien mentionné pour l\'instant — glossaire complet :</div>') +
+      list.map((g) =>
+        '<div class="glossary-term">' + escapeHtml(g.term) + '</div>' +
+        (g.def ? '<div class="hint" style="margin:0 0 8px;">' + escapeHtml(g.def) + '</div>' : '<div style="margin-bottom:8px;"></div>')
+      ).join('');
   }
 
   // ---------------- Glossaire personnel ----------------
@@ -2295,6 +2331,7 @@
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
 
     recentText = (recentText + ' ' + text).slice(-1200);
+    renderDashboardGlossary(); // suit les termes mentionnés en direct (Daijour) / reste stable (Standard)
 
     // Bouton "Capter une question" : la prochaine phrase dite au micro
     // devient la question, qu'elle ressemble ou non à une question.
