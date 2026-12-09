@@ -1248,22 +1248,18 @@
       return;
     }
 
-    dashboardGlossaryTitleEl.textContent = '📖 Glossaire';
-    if (!glossary.length) {
-      dashboardGlossaryListEl.innerHTML = '<div class="hint">Aucun terme dans le glossaire.</div>';
+    dashboardGlossaryTitleEl.textContent = '📖 Infos clés de la réunion';
+    // Liste cumulative (mentionnedGlossaryTerms) : vide au départ, se
+    // remplit au fur et à mesure que ces termes sont dits pendant CETTE
+    // réunion — jamais le glossaire complet d'un coup.
+    if (!mentionedGlossaryTerms.length) {
+      dashboardGlossaryListEl.innerHTML = '<div class="hint">Rien mentionné pour l\'instant.</div>';
       return;
     }
-    // On ne montre que les termes effectivement mentionnés récemment dans
-    // la discussion (information "clé" pour CETTE réunion précise) ; s'il
-    // n'y en a aucun pour l'instant, on retombe sur la liste complète.
-    const mentioned = glossary.filter((g) => recentText.toLowerCase().includes(g.term.toLowerCase()));
-    const list = mentioned.length ? mentioned : glossary;
-    dashboardGlossaryListEl.innerHTML =
-      (mentioned.length ? '' : '<div class="hint" style="margin-bottom:6px;">Rien mentionné pour l\'instant — glossaire complet :</div>') +
-      list.map((g) =>
-        '<div class="glossary-term">' + escapeHtml(g.term) + '</div>' +
-        (g.def ? '<div class="hint" style="margin:0 0 8px;">' + escapeHtml(g.def) + '</div>' : '<div style="margin-bottom:8px;"></div>')
-      ).join('');
+    dashboardGlossaryListEl.innerHTML = mentionedGlossaryTerms.map((g) =>
+      '<div class="glossary-term">' + escapeHtml(g.term) + '</div>' +
+      (g.def ? '<div class="hint" style="margin:0 0 8px;">' + escapeHtml(g.def) + '</div>' : '<div style="margin-bottom:8px;"></div>')
+    ).join('');
   }
 
   // ---------------- Glossaire personnel ----------------
@@ -1915,6 +1911,10 @@
   const PULSE_MIN_INTERVAL_MS = 45000; // 45s minimum entre deux résumés
   const PULSE_MIN_NEW_LINES = 4; // au moins 4 nouvelles phrases depuis le dernier résumé
   let meetingClockIntervalId = null;
+  // Panneau "infos clés" (Daijour) : liste cumulative des termes du
+  // glossaire mentionnés depuis le début de LA réunion en cours — vide au
+  // départ, se remplit au fur et à mesure (jamais de retour en arrière).
+  let mentionedGlossaryTerms = [];
   let recordedChunks = [];
   let audioBlobUrl = null;
   let currentAudioBlob = null;
@@ -1980,6 +1980,7 @@
     meetingStartedAt = Date.now();
     lastPulseAt = 0;
     lastPulseLineCount = 0;
+    mentionedGlossaryTerms = [];
     startMeetingClock();
     renderDashboardGlossary();
     const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
@@ -2345,6 +2346,15 @@
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
 
     recentText = (recentText + ' ' + text).slice(-1200);
+    // Ajoute à la liste cumulative tout terme du glossaire qui vient d'être
+    // dit et qui n'y était pas déjà (une fois dedans, il y reste pour toute
+    // la réunion — le panneau se remplit, il ne revient pas en arrière).
+    const lowerText = text.toLowerCase();
+    glossary.forEach((g) => {
+      if (!g.term) return;
+      if (mentionedGlossaryTerms.some((m) => m.term === g.term)) return;
+      if (lowerText.includes(g.term.toLowerCase())) mentionedGlossaryTerms.push(g);
+    });
     renderDashboardGlossary(); // suit les termes mentionnés en direct (Daijour) / reste stable (Standard)
     maybeUpdateMeetingPulse();
 
