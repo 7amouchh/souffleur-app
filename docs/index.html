@@ -197,6 +197,9 @@
   .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--border); color: var(--muted); margin-left: 8px; }
   .badge.ok { background: var(--badge-ok-bg); color: var(--ok); }
   .badge.warn { background: var(--badge-warn-bg); color: var(--warn); }
+  .badge.addressed { background: var(--souffleur); color: #fff; }
+  .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--souffleur); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .cards { display: flex; gap: 10px; flex-wrap: wrap; }
   #discussionCards .card { flex: 1 1 220px; cursor: pointer; }
   .card {
@@ -415,6 +418,14 @@
             <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
             <button id="answerLastBtn" class="secondary small" type="button">⏪ Répondre au dernier passage</button>
           </div>
+          <div class="controls" style="margin-bottom:8px;">
+            <input type="text" id="freeChatInput" placeholder="Poser une question libre au souffleur..." style="flex:1; min-width:160px;" />
+            <button id="freeChatBtn" class="secondary small" type="button">💬 Demander</button>
+          </div>
+          <details id="briefingDetails" class="hidden" style="margin-bottom:10px;">
+            <summary style="cursor:pointer; color:var(--muted); font-size:12px;">📋 Briefing de préparation</summary>
+            <div id="briefingText" class="hint" style="white-space:pre-wrap; margin-top:6px;"></div>
+          </details>
           <div id="meetingPulse" class="hint" style="margin-bottom:10px;">Résumé en direct : pas encore assez de contenu pour résumer.</div>
           <div id="suggestions"><div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div></div>
         </div>
@@ -435,7 +446,18 @@
           <button class="secondary small" id="autoCorrectBtn">Corriger automatiquement (IA)</button>
           <button class="secondary small" id="lowConfOnlyBtn">Afficher uniquement les lignes incertaines</button>
         </div>
+        <div class="controls" style="margin-top:6px;">
+          <input type="text" id="bulkFindInput" placeholder="Mot mal transcrit" style="flex:1; min-width:120px;" />
+          <input type="text" id="bulkReplaceInput" placeholder="Mot correct" style="flex:1; min-width:120px;" />
+          <button class="secondary small" id="bulkReplaceBtn" type="button">Remplacer partout</button>
+        </div>
+        <div class="hint">Corrige un mot/sigle mal transcrit dans toute la transcription en une fois, au lieu de reprendre chaque ligne.</div>
         <textarea id="correctedText" class="hidden" style="min-height:160px; margin-top:8px;" placeholder="Transcription corrigée par l'IA..."></textarea>
+        <div id="glossaryCandidatesWrap" class="hidden" style="margin-top:10px;">
+          <label>Termes probablement à ajouter au glossaire</label>
+          <div class="hint">Détectés plusieurs fois dans la réunion et absents du glossaire — clique pour ajouter.</div>
+          <div class="chips" id="glossaryCandidates"></div>
+        </div>
       </div>
       <div class="panel">
         <h2>Résumé</h2>
@@ -615,6 +637,10 @@
   const suggestionsEl = $('suggestions');
   const captureQuestionBtn = $('captureQuestionBtn');
   const answerLastBtn = $('answerLastBtn');
+  const freeChatInput = $('freeChatInput');
+  const freeChatBtn = $('freeChatBtn');
+  const briefingDetailsEl = $('briefingDetails');
+  const briefingTextEl = $('briefingText');
   const meetingClockEl = $('meetingClock');
   const dashboardGlossaryListEl = $('dashboardGlossaryList');
   const dashboardGlossaryTitleEl = $('dashboardGlossaryTitle');
@@ -647,6 +673,11 @@
   const audioPlayerEl = $('audioPlayer');
   const playbackRateBtn = $('playbackRateBtn');
   const lowConfOnlyBtn = $('lowConfOnlyBtn');
+  const bulkFindInput = $('bulkFindInput');
+  const bulkReplaceInput = $('bulkReplaceInput');
+  const bulkReplaceBtn = $('bulkReplaceBtn');
+  const glossaryCandidatesWrap = $('glossaryCandidatesWrap');
+  const glossaryCandidatesEl = $('glossaryCandidates');
   const copyForClaudeBtn = $('copyForClaudeBtn');
   const glossaryListEl = $('glossaryList');
   const newGlossaryTerm = $('newGlossaryTerm');
@@ -704,6 +735,17 @@
   let glossary = []; // [{term, def}]
   let customKb = ''; // texte concaténé des fichiers importés
   let qaHistory = []; // [{question, answer, date}] mémoire inter-réunions du souffleur
+  // Mémoire des intervenants par discussion : { [discussionName]: { speakerKey: nom } }.
+  // Approximation (pas de vraie empreinte vocale) : préremplit les noms déjà
+  // vus pour cette discussion, à confirmer/corriger si l'ordre de parole
+  // diffère d'une réunion à l'autre.
+  let speakerMemory = {};
+  function currentDiscussionKey() {
+    return (meetingType === 'daijour' ? selectedDaijourDiscussion : selectedStandardDiscussion) || topicInput.value.trim();
+  }
+  function saveSpeakerMemory() {
+    try { localStorage.setItem('souffleur_web_speaker_memory', JSON.stringify(speakerMemory)); } catch (e) {}
+  }
 
   // Liste de repli des sujets suivis par le projet Daijour (portée de
   // l'app mobile : se corrige à la main ici si la liste change côté
@@ -770,6 +812,24 @@
   // (utile si le texte a été légèrement modifié après le choix de la carte,
   // ou si la réunion a été enregistrée avant l'ajout de cette fonctionnalité
   // et n'a donc pas forcément type === 'daijour').
+  // Titre auto par récurrence : si une réunion précédente sur cette même
+  // discussion a déjà eu lieu le même jour de semaine, à une heure proche
+  // (±2h), on considère que c'est un rendez-vous récurrent et on ajoute la
+  // date du jour au titre pour le distinguer des précédentes occurrences.
+  function suggestRecurringTitle(name) {
+    if (!name) return name;
+    const now = new Date();
+    const hist = loadHistory().filter((m) => subjectMatchesTopic(m.topic, name));
+    const recurring = hist.some((m) => {
+      const d = new Date(m.date);
+      if (isNaN(d)) return false;
+      if (d.getDay() !== now.getDay()) return false;
+      return Math.abs(d.getHours() - now.getHours()) <= 2;
+    });
+    if (!recurring) return name;
+    const dateStr = now.toLocaleDateString('fr-FR');
+    return name.includes(dateStr) ? name : name + ' – ' + dateStr;
+  }
   function subjectMatchesTopic(mTopic, subject) {
     if (!mTopic || !subject) return false;
     const a = mTopic.trim().toLowerCase();
@@ -837,7 +897,7 @@
       card.innerHTML = '<h4>' + escapeHtml(item.name) + '</h4><p>' + escapeHtml(subjectsText) + '</p>';
       card.addEventListener('click', () => {
         selectedDaijourDiscussion = item.name;
-        topicInput.value = item.name;
+        topicInput.value = suggestRecurringTitle(item.name);
         discussionCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
         card.classList.add('selected');
         if (subjects.length > 1) {
@@ -936,7 +996,7 @@
   // ce qui y a été déposé — "avant la réunion, il lit tout le répertoire".
   async function selectStandardDiscussion(name) {
     selectedStandardDiscussion = name;
-    topicInput.value = name;
+    topicInput.value = suggestRecurringTitle(name);
     standardDiscussionCardsEl.querySelectorAll('.card').forEach((c) => {
       c.classList.toggle('selected', c.querySelector('h4').textContent === name);
     });
@@ -1124,6 +1184,9 @@
       qaHistory = JSON.parse(localStorage.getItem('souffleur_web_qa_history') || '[]');
     } catch (e) { qaHistory = []; }
     try {
+      speakerMemory = JSON.parse(localStorage.getItem('souffleur_web_speaker_memory') || '{}');
+    } catch (e) { speakerMemory = {}; }
+    try {
       daijourDiscussions = JSON.parse(localStorage.getItem('souffleur_web_daijour_discussions') || '[]');
     } catch (e) { daijourDiscussions = []; }
     try {
@@ -1198,6 +1261,14 @@
     }
     maybeSuggest(last, 'Dernier passage', false, true);
   });
+  function askFreeQuestion() {
+    const q = freeChatInput.value.trim();
+    if (!q) return;
+    freeChatInput.value = '';
+    maybeSuggest(q, 'Question libre', false, true);
+  }
+  freeChatBtn.addEventListener('click', askFreeQuestion);
+  freeChatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') askFreeQuestion(); });
 
   // ---------------- Chrono de la réunion ----------------
   function formatClock(ms) {
@@ -1945,6 +2016,11 @@
     document.querySelectorAll('[data-spk-key="' + CSS.escape(speakerKey) + '"]').forEach((el) => {
       el.textContent = labelFor(speakerKey) + (el.classList.contains('spk-chip') ? ' ✎' : '');
     });
+    const memKey = currentDiscussionKey();
+    if (memKey) {
+      speakerMemory[memKey] = Object.assign({}, speakerMemory[memKey], speakerNames);
+      saveSpeakerMemory();
+    }
   }
   // Légende toujours visible des intervenants détectés : ne dépend pas du
   // minutage interim/final de la transcription, donc toujours cliquable
@@ -1983,6 +2059,13 @@
     mentionedGlossaryTerms = [];
     startMeetingClock();
     renderDashboardGlossary();
+    const briefingNotes = contextEl.value.trim();
+    if (briefingNotes) {
+      briefingTextEl.textContent = briefingNotes;
+      briefingDetailsEl.classList.remove('hidden');
+    } else {
+      briefingDetailsEl.classList.add('hidden');
+    }
     const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
     const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
     mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
@@ -2237,7 +2320,8 @@
       setStatus('Renseigne au moins la clé Deepgram avant de démarrer.', 'err');
       return;
     }
-    speakerNames = {};
+    const memKey = currentDiscussionKey();
+    speakerNames = (memKey && speakerMemory[memKey]) ? Object.assign({}, speakerMemory[memKey]) : {};
     seenSpeakers = new Set();
     speakersLegendEl.innerHTML = '';
     micMuted = false;
@@ -2367,7 +2451,7 @@
     }
 
     if (looksLikeQuestion(text.trim())) {
-      maybeSuggest(text.trim(), 'Question détectée');
+      maybeSuggest(text.trim(), 'Question détectée', false, false, looksAddressedToMe(text.trim(), speakerKey));
     } else {
       const matched = triggerKeywords.find((kw) => kw && text.toLowerCase().includes(kw.toLowerCase()));
       if (matched) maybeSuggest(text.trim(), 'Mot-clé "' + matched + '"', true);
@@ -2411,6 +2495,19 @@
     if (/\?\s*$/.test(t)) return true;
     return QUESTION_STARTERS.test(t);
   }
+  // "Est-ce qu'on me parle ?" : heuristique simple (pas de vraie détection
+  // d'adressage) — une question posée par un autre intervenant, avec une
+  // marque de 2e personne (tu/toi/vous...), est considérée comme adressée
+  // à l'utilisateur SEULEMENT s'il n'y a qu'un seul autre intervenant connu
+  // (sinon on ne peut pas savoir à qui elle s'adresse, donc on ne flague
+  // pas plutôt que de se tromper).
+  const SECOND_PERSON_RE = /\b(tu |t'|toi\b|ton |ta |tes |vous |votre |vos )/i;
+  function looksAddressedToMe(text, speakerKey) {
+    if (speakerKey === 'me') return false;
+    const otherSpeakers = new Set([...seenSpeakers].filter((k) => k !== 'me'));
+    if (otherSpeakers.size !== 1) return false;
+    return SECOND_PERSON_RE.test(text);
+  }
 
   // ---------------- Mémoire inter-réunions du souffleur ----------------
   function normalizeQ(s) {
@@ -2441,7 +2538,7 @@
   // force=true : déclenchement manuel (bouton) — ignore les anti-rebonds,
   // mais met quand même à jour lastTriggerAt/lastSuggestionAt pour éviter
   // qu'une détection automatique ne reparte juste après dans la foulée.
-  async function maybeSuggest(trigger, label, isKeyword, force) {
+  async function maybeSuggest(trigger, label, isKeyword, force, addressed) {
     const now = Date.now();
     if (isKeyword) {
       if (!force && now - lastTriggerAt < 15000) return;
@@ -2455,12 +2552,13 @@
     const card = document.createElement('div');
     card.className = 'item';
     card.innerHTML =
-      '<div class="q">' + escapeHtml(label) + ' : "' + escapeHtml(trigger) + '"</div>' +
+      '<div class="q">' + escapeHtml(label) + ' : "' + escapeHtml(trigger) + '"' +
+      (addressed ? ' <span class="badge addressed">👉 On vous parle</span>' : '') + '</div>' +
       (similar
         ? '<div class="hint">Question similaire posée le ' + new Date(similar.date).toLocaleDateString('fr-FR') +
           ' — réponse donnée alors : « ' + escapeHtml(similar.answer.slice(0, 140)) + (similar.answer.length > 140 ? '…' : '') + ' »</div>'
         : '') +
-      '<div class="a">Génération en cours...</div>' +
+      '<div class="a"><span class="spinner"></span>Génération en cours...</div>' +
       '<div class="controls item-actions hidden">' +
         '<button class="secondary small" data-act="copy">📋 Copier</button>' +
         '<button class="secondary small" data-act="retry">🔄 Relancer</button>' +
@@ -2471,7 +2569,7 @@
     const actionsEl = card.querySelector('.item-actions');
 
     async function generate(extraInstruction) {
-      answerEl.textContent = 'Génération en cours...';
+      answerEl.innerHTML = '<span class="spinner"></span>Génération en cours...';
       actionsEl.classList.add('hidden');
       const context = fullAiContext();
       const groqKey = groqKeyEl.value.trim();
@@ -2573,6 +2671,7 @@
     updateMeetingPulse(groqKey, geminiKey);
   }
   const PULSE_SEP = '---QUESTIONS---';
+  const PULSE_COACH_SEP = '---COACHING---';
   function buildPulsePrompt(context, transcript, lang) {
     const langInstruction = lang === 'en'
       ? 'Reply in English.\n'
@@ -2581,9 +2680,10 @@
       langInstruction +
       (context ? ('Notes de préparation de l\'utilisateur :\n' + context + '\n\n') : '') +
       'Transcription de la réunion depuis le début :\n' + transcript + '\n\n' +
-      'Réponds en deux parties, séparées EXACTEMENT par la ligne "' + PULSE_SEP + '" :\n' +
+      'Réponds en trois parties, séparées EXACTEMENT par les lignes "' + PULSE_SEP + '" puis "' + PULSE_COACH_SEP + '" :\n' +
       '1) 3 à 5 points abordés jusqu\'ici, en puces courtes (quelques mots chacune, pas de phrases longues).\n' +
-      '2) Après le séparateur, 2 à 3 questions pertinentes que l\'utilisateur pourrait poser maintenant pour faire avancer la discussion, en puces courtes.';
+      '2) Après le premier séparateur, 2 à 3 questions pertinentes que l\'utilisateur pourrait poser maintenant pour faire avancer la discussion, en puces courtes.\n' +
+      '3) Après le second séparateur, UN seul conseil de coaching court (1 phrase) sur la façon dont se déroule la réunion pour l\'utilisateur (ex : équilibre de parole, ton, rythme, point resté sans réponse) — rien si tout va bien.';
   }
   async function updateMeetingPulse(groqKey, geminiKey) {
     const transcript = finalizedLines.map((l) => l.text).join(' ').slice(-6000);
@@ -2599,7 +2699,10 @@
   function renderMeetingPulse(answer) {
     const idx = answer.indexOf(PULSE_SEP);
     const topicsText = (idx === -1 ? answer : answer.slice(0, idx)).trim();
-    const questionsText = idx === -1 ? '' : answer.slice(idx + PULSE_SEP.length).trim();
+    const rest = idx === -1 ? '' : answer.slice(idx + PULSE_SEP.length);
+    const coachIdx = rest.indexOf(PULSE_COACH_SEP);
+    const questionsText = (coachIdx === -1 ? rest : rest.slice(0, coachIdx)).trim();
+    const coachText = coachIdx === -1 ? '' : rest.slice(coachIdx + PULSE_COACH_SEP.length).trim();
     const toBullets = (t) => t.split('\n').map((l) => l.replace(/^[-*•\d.]+\s*/, '').trim()).filter(Boolean);
     const topics = toBullets(topicsText);
     const questions = toBullets(questionsText);
@@ -2611,6 +2714,9 @@
       (questions.length
         ? '<div class="pulse-title" style="margin-top:6px;">❓ Questions à poser</div><ul class="pulse-list">' +
           questions.map((q) => '<li>' + escapeHtml(q) + '</li>').join('') + '</ul>'
+        : '') +
+      (coachText
+        ? '<div class="pulse-title" style="margin-top:6px;">🧭 Coaching</div><div class="hint" style="margin:0;">' + escapeHtml(coachText) + '</div>'
         : '');
   }
 
@@ -2750,13 +2856,7 @@
   }
 
   // ---------------- Finalize ----------------
-  function openFinalize() {
-    actions = [];
-    renderActions();
-    summaryTextEl.value = '';
-    correctedTextEl.value = '';
-    correctedTextEl.classList.add('hidden');
-    correctionOk = false;
+  function renderFinalizeTranscript() {
     finalizeTranscriptEl.innerHTML = '';
     finalizedLines.forEach((line, idx) => {
       const div = document.createElement('div');
@@ -2787,6 +2887,72 @@
         finalizeTranscriptEl.appendChild(trDiv);
       }
     });
+    if (lowConfOnlyMode) {
+      finalizeTranscriptEl.querySelectorAll('.tline').forEach((div) => {
+        div.classList.toggle('hidden', !div.classList.contains('lowconf'));
+      });
+    }
+  }
+  // Remplace un mot/une expression mal transcrite PARTOUT dans la
+  // transcription en une seule fois (plutôt que ligne par ligne), pour les
+  // corrections répétées (sigle, nom propre récurrent mal compris).
+  function bulkReplaceInTranscript(find, replace) {
+    if (!find.trim()) return 0;
+    const re = new RegExp('(^|\\P{L})(' + find.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')(?=\\P{L}|$)', 'giu');
+    let count = 0;
+    finalizedLines.forEach((line) => {
+      line.text = line.text.replace(re, (m, pre) => { count++; return pre + replace; });
+    });
+    return count;
+  }
+  // Détecte des sigles/termes qui reviennent plusieurs fois dans la
+  // transcription et ne sont pas déjà dans le glossaire Daijour, pour
+  // proposer de les y ajouter en fin de réunion (jamais pour "Standard",
+  // qui n'a pas de glossaire).
+  function detectGlossaryCandidates() {
+    if (meetingType !== 'daijour') return [];
+    const fullText = finalizedLines.filter((l) => l.speakerKey !== 'me').map((l) => l.text).join(' ');
+    const counts = {};
+    (fullText.match(/\b[A-ZÀ-Ý]{2,6}\b/g) || []).forEach((term) => {
+      counts[term] = (counts[term] || 0) + 1;
+    });
+    const known = new Set(glossary.map((g) => (g.term || '').toLowerCase()));
+    return Object.keys(counts)
+      .filter((term) => counts[term] >= 2 && !known.has(term.toLowerCase()))
+      .slice(0, 10);
+  }
+  function renderGlossaryCandidates() {
+    const candidates = detectGlossaryCandidates();
+    if (!candidates.length) { glossaryCandidatesWrap.classList.add('hidden'); return; }
+    glossaryCandidatesWrap.classList.remove('hidden');
+    glossaryCandidatesEl.innerHTML = '';
+    candidates.forEach((term) => {
+      const btn = document.createElement('button');
+      btn.className = 'secondary small';
+      btn.type = 'button';
+      btn.textContent = '+ ' + term;
+      btn.addEventListener('click', () => {
+        const def = window.prompt('Définition courte de "' + term + '" (optionnel) :', '') || '';
+        glossary.push({ term, def });
+        try { localStorage.setItem('souffleur_web_glossary', JSON.stringify(glossary)); } catch (e) {}
+        btn.remove();
+        if (!glossaryCandidatesEl.children.length) glossaryCandidatesWrap.classList.add('hidden');
+      });
+      glossaryCandidatesEl.appendChild(btn);
+    });
+  }
+
+  function openFinalize() {
+    actions = [];
+    renderActions();
+    summaryTextEl.value = '';
+    correctedTextEl.value = '';
+    correctedTextEl.classList.add('hidden');
+    correctionOk = false;
+    lowConfOnlyMode = false;
+    lowConfOnlyBtn.textContent = 'Afficher uniquement les lignes incertaines';
+    renderFinalizeTranscript();
+    renderGlossaryCandidates();
 
     if (recordedChunks.length > 0) {
       if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
@@ -2808,8 +2974,6 @@
       audioPlayerEl.classList.add('hidden');
       playbackRateBtn.classList.add('hidden');
     }
-    lowConfOnlyMode = false;
-    lowConfOnlyBtn.textContent = 'Afficher uniquement les lignes incertaines';
 
     finalizeView.classList.remove('hidden');
   }
@@ -2853,6 +3017,17 @@
     finalizeTranscriptEl.querySelectorAll('.tline').forEach((div) => {
       div.classList.toggle('hidden', lowConfOnlyMode && !div.classList.contains('lowconf'));
     });
+  });
+
+  bulkReplaceBtn.addEventListener('click', () => {
+    const find = bulkFindInput.value;
+    const replace = bulkReplaceInput.value;
+    if (!find.trim()) return;
+    const count = bulkReplaceInTranscript(find, replace);
+    renderFinalizeTranscript();
+    renderGlossaryCandidates();
+    bulkReplaceBtn.textContent = count > 0 ? ('✓ ' + count + ' remplacement(s)') : 'Aucune occurrence trouvée';
+    setTimeout(() => { bulkReplaceBtn.textContent = 'Remplacer partout'; }, 2500);
   });
 
   // Vitesse de lecture de l'audio : clic pour passer à la vitesse suivante.
