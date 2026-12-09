@@ -122,41 +122,38 @@
   .status.ok { color: var(--ok); }
   .status.warn { color: var(--warn); }
   .status.err { color: var(--err); }
-  .live-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; align-items: start; }
-  @media (max-width: 800px) { .live-grid { grid-template-columns: 1fr; } }
-  .dashboard-only { display: none; }
   .meeting-clock {
     font-variant-numeric: tabular-nums;
     font-weight: 700;
     color: var(--muted);
     padding: 5px 8px;
   }
-  /* ---- Mode "tableau de bord" plein écran : transcription + souffleur +
-     glossaire + actions, tout visible d'un coup, en plus grand. ---- */
-  #liveView.dashboard-mode { background: var(--bg); padding: 16px; min-height: 100vh; }
-  #liveView.dashboard-mode .dashboard-hide { display: none; }
-  #liveView.dashboard-mode .dashboard-only { display: block; }
-  #liveView.dashboard-mode .live-grid {
+  /* ---- Layout "tableau de bord" : transcription + souffleur + glossaire +
+     actions, tout visible d'un coup, en plus grand. Toujours actif pendant
+     une réunion (pas besoin de cliquer sur un bouton). ---- */
+  .live-grid {
+    display: grid;
     grid-template-columns: 1.3fr 1fr .9fr;
     gap: 20px;
+    align-items: start;
   }
   @media (max-width: 1100px) {
-    #liveView.dashboard-mode .live-grid { grid-template-columns: 1fr 1fr; }
-    #liveView.dashboard-mode .live-grid .panel:first-child { grid-column: 1 / -1; }
+    .live-grid { grid-template-columns: 1fr 1fr; }
+    .live-grid .panel:first-child { grid-column: 1 / -1; }
   }
-  #liveView.dashboard-mode #transcript,
-  #liveView.dashboard-mode .transcript-view { max-height: 78vh; font-size: 18px; }
-  #liveView.dashboard-mode #suggestions .item { font-size: 16px; }
-  #liveView.dashboard-mode .meeting-clock { font-size: 18px; }
-  #liveView.dashboard-mode #dashboardGlossaryList { max-height: 78vh; overflow-y: auto; font-size: 15px; }
-  #liveView.dashboard-mode .glossary-term { font-weight: 700; }
-  #liveView.dashboard-mode h2 { font-size: 20px; }
+  @media (max-width: 800px) { .live-grid { grid-template-columns: 1fr; } }
+  #suggestions .item { font-size: 16px; }
+  .meeting-clock { font-size: 18px; }
+  #dashboardGlossaryList { max-height: 78vh; overflow-y: auto; font-size: 15px; }
+  .glossary-term { font-weight: 700; }
+  #liveView .live-grid h2 { font-size: 20px; }
   #transcript, .transcript-view {
     max-height: 420px;
     overflow-y: auto;
     font-size: 14px;
     line-height: 1.6;
   }
+  #transcript { max-height: 78vh; font-size: 18px; }
   .tline { white-space: pre-wrap; margin-bottom: 4px; }
   .tline.lowconf { color: var(--warn); }
   .tline .spk { font-weight: 700; margin-right: 6px; }
@@ -389,7 +386,6 @@
           <button id="stopBtn" class="secondary">Terminer la réunion</button>
           <button id="muteMicBtn" class="secondary" type="button">🎙️ Couper le micro</button>
           <button id="resumeSysAudioBtn" class="secondary hidden" type="button">🔁 Repartager le son système</button>
-          <button id="dashboardBtn" class="secondary" type="button">🖥️ Plein écran</button>
           <span id="meetingClock" class="meeting-clock" title="Durée de la réunion">00:00</span>
           <label style="display:flex; align-items:center; gap:6px; color:var(--text); margin:0;">
             <input type="checkbox" id="translateEnabledLive" style="width:auto;" />
@@ -402,7 +398,7 @@
           </select>
         </div>
         <div class="status" id="liveStatus"></div>
-        <div class="hint dashboard-hide">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer. Coupe le micro quand tu n'es pas celui qui parle si une autre personne autour de toi est captée par erreur.</div>
+        <div class="hint">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer. Coupe le micro quand tu n'es pas celui qui parle si une autre personne autour de toi est captée par erreur.</div>
         <div class="spk-chips" id="speakersLegend"></div>
       </div>
       <div class="live-grid">
@@ -418,7 +414,7 @@
           </div>
           <div id="suggestions"><div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div></div>
         </div>
-        <div class="panel dashboard-only" id="dashboardGlossaryPanel">
+        <div class="panel" id="dashboardGlossaryPanel">
           <h2>📖 Glossaire</h2>
           <div id="dashboardGlossaryList"></div>
         </div>
@@ -615,7 +611,6 @@
   const suggestionsEl = $('suggestions');
   const captureQuestionBtn = $('captureQuestionBtn');
   const answerLastBtn = $('answerLastBtn');
-  const dashboardBtn = $('dashboardBtn');
   const meetingClockEl = $('meetingClock');
   const dashboardGlossaryListEl = $('dashboardGlossaryList');
   const setupView = $('setupView');
@@ -1229,28 +1224,6 @@
       (g.def ? '<div class="hint" style="margin:0 0 8px;">' + escapeHtml(g.def) + '</div>' : '<div style="margin-bottom:8px;"></div>')
     ).join('');
   }
-  async function enterDashboardMode() {
-    liveView.classList.add('dashboard-mode');
-    dashboardBtn.textContent = '↩️ Quitter le plein écran';
-    renderDashboardGlossary();
-    try { await liveView.requestFullscreen(); } catch (e) { /* refusé/non supporté : on reste en plein écran "logique" (CSS) sans l'API navigateur */ }
-  }
-  function exitDashboardMode() {
-    liveView.classList.remove('dashboard-mode');
-    dashboardBtn.textContent = '🖥️ Plein écran';
-    if (document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} }
-  }
-  dashboardBtn.addEventListener('click', () => {
-    if (liveView.classList.contains('dashboard-mode')) exitDashboardMode();
-    else enterDashboardMode();
-  });
-  // Sortie du plein écran navigateur (Échap, etc.) -> on quitte aussi le mode dashboard.
-  document.addEventListener('fullscreenchange', () => {
-    if (!document.fullscreenElement && liveView.classList.contains('dashboard-mode')) {
-      liveView.classList.remove('dashboard-mode');
-      dashboardBtn.textContent = '🖥️ Plein écran';
-    }
-  });
 
   // ---------------- Glossaire personnel ----------------
   // Format texte compatible avec le glossaire de l'appli mobile :
@@ -1304,7 +1277,7 @@
       row.appendChild(label); row.appendChild(del);
       glossaryListEl.appendChild(row);
     });
-    if (liveView.classList.contains('dashboard-mode')) renderDashboardGlossary();
+    renderDashboardGlossary();
   }
   addGlossaryBtn.addEventListener('click', () => {
     const term = newGlossaryTerm.value.trim();
@@ -1958,6 +1931,7 @@
     setStatus('Connecté à Deepgram. Transcription en cours...', 'ok');
     meetingStartedAt = Date.now();
     startMeetingClock();
+    renderDashboardGlossary();
     const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm'];
     const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
     mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
@@ -2640,7 +2614,6 @@
   function endMeeting() {
     disarmCaptureQuestion();
     stopMeetingClock();
-    exitDashboardMode();
     try { mediaRecorder && mediaRecorder.state !== 'inactive' && mediaRecorder.stop(); } catch (e) {}
     try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { displayStream && displayStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
