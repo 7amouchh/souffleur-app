@@ -3,76 +3,96 @@
 <head>
 <meta charset="UTF-8" />
 <title>Souffleur Web</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" />
 <style>
   :root {
-    --bg: #0f1115;
-    --panel: #171a21;
-    --border: #2a2f3a;
-    --text: #e6e8ec;
-    --muted: #8b92a3;
-    --accent: #4f8cff;
-    --souffleur: #9b6bff;
-    --souffleur-bg: #1c1530;
-    --souffleur-border: #3a2a66;
-    --warn: #e8a33d;
-    --ok: #3dd68c;
-    --err: #ff6b6b;
-    --input-bg: #0f1115;
-    --selected-bg: #142038;
-    --item-bg: #241a3d;
-    --item-text: #e6e8ec;
-    --badge-ok-bg: #12331f;
-    --badge-warn-bg: #332a12;
+    --bg: #0b0d12;
+    --panel: #12151c;
+    --border: #1d212b;
+    --border-soft: #242938;
+    --text: #e8eaf0;
+    --muted: #9aa2b4;
+    --accent: #7c5cff;
+    --accent-2: #22d3ee;
+    --souffleur: #7c5cff;
+    --souffleur-bg: #15101f;
+    --souffleur-border: #2a2440;
+    --warn: #f5a524;
+    --ok: #22c55e;
+    --err: #ef4444;
+    --input-bg: #0e1016;
+    --selected-bg: #1a1430;
+    --item-bg: #15101f;
+    --item-text: #e8eaf0;
+    --badge-ok-bg: #122017;
+    --badge-warn-bg: #241a10;
+    --sidebar-bg: #0e1016;
   }
   html[data-theme="light"] {
-    --input-bg: #eef0f4;
-    --selected-bg: #e3edff;
-    --bg: #f5f6f8;
+    --input-bg: #f3f4f7;
+    --selected-bg: #efeaff;
+    --bg: #fbfbfc;
     --panel: #ffffff;
-    --border: #dde1e8;
-    --text: #1b1e24;
-    --muted: #5a6273;
-    --souffleur-bg: #f1ecff;
-    --souffleur-border: #c9b8ff;
+    --border: #e7e8ee;
+    --border-soft: #e7e8ee;
+    --text: #15161c;
+    --muted: #6b7284;
+    --souffleur-bg: #f4f1ff;
+    --souffleur-border: #d9ccff;
     --item-bg: #ffffff;
-    --item-text: #1b1e24;
-    --badge-ok-bg: #d8f5e3;
-    --badge-warn-bg: #fbe8cf;
+    --item-text: #15161c;
+    --badge-ok-bg: #dcf6e6;
+    --badge-warn-bg: #fdecd2;
+    --sidebar-bg: #ffffff;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-family: 'Inter', -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     background: var(--bg);
     color: var(--text);
     -webkit-font-smoothing: antialiased;
+    letter-spacing: -.005em;
   }
-  .wrap { max-width: 1100px; margin: 0 auto; padding: 24px 16px 80px; }
+  .app-shell { display: flex; min-height: 100vh; align-items: stretch; }
+  .sidebar {
+    width: 230px; flex: none; background: var(--sidebar-bg); border-right: 1px solid var(--border);
+    padding: 20px 14px; display: flex; flex-direction: column; gap: 3px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  }
+  .sidebar-logo { display: flex; align-items: center; gap: 10px; padding: 6px 10px 20px; font-weight: 800; font-size: 16px; }
+  .sidebar-logo .logo-badge {
+    width: 32px; height: 32px; border-radius: 9px; flex: none;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    display: flex; align-items: center; justify-content: center; font-size: 16px;
+  }
+  .sidebar .sidebar-link {
+    display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px;
+    background: transparent; color: var(--muted); border: none; font-size: 14px; font-weight: 500;
+    text-align: left; width: 100%; cursor: pointer; transition: background .15s ease, color .15s ease;
+  }
+  .sidebar .sidebar-link:hover:not(.active) { background: var(--input-bg); color: var(--text); }
+  .sidebar .sidebar-link.active { background: var(--selected-bg); color: #c9bbff; font-weight: 600; }
+  html[data-theme="light"] .sidebar .sidebar-link.active { color: var(--accent); }
+  .sidebar-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+  .main-area { flex: 1 1 auto; min-width: 0; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 28px 80px; }
   h1 {
-    font-size: 22px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px;
-    letter-spacing: -.01em;
+    font-size: 20px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px;
+    letter-spacing: -.01em; font-weight: 700;
   }
   h1 .logo {
-    background: linear-gradient(135deg, var(--souffleur), var(--accent));
+    background: linear-gradient(135deg, var(--souffleur), var(--accent-2));
     -webkit-background-clip: text; background-clip: text; color: transparent;
   }
   h3 { font-size: 15px; margin: 0 0 8px; }
   .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
-  .tabs { display: flex; gap: 4px; margin-bottom: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 4px; width: fit-content; }
-  .tabs button {
-    background: transparent; color: var(--muted); border: none;
-    border-radius: 7px; padding: 8px 16px; font-size: 13px; font-weight: 600;
-    transition: background .15s ease, color .15s ease;
-  }
-  .tabs button:hover { color: var(--text); }
-  .tabs button.active { color: #fff; background: var(--accent); }
   .panel {
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 18px;
+    border-radius: 16px;
+    padding: 20px;
     margin-bottom: 16px;
-    box-shadow: 0 1px 3px rgba(0,0,0,.08);
     transition: border-color .15s ease;
   }
   .panel h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
@@ -85,8 +105,8 @@
     background: var(--input-bg);
     border: 1px solid var(--border);
     color: var(--text);
-    border-radius: 7px;
-    padding: 9px 11px;
+    border-radius: 9px;
+    padding: 9px 12px;
     font-size: 14px;
     font-family: inherit;
     transition: border-color .15s ease;
@@ -101,10 +121,11 @@
     background: var(--accent);
     color: #fff;
     border: none;
-    border-radius: 8px;
+    border-radius: 10px;
     padding: 10px 18px;
     font-size: 14px;
     font-weight: 600;
+    font-family: inherit;
     cursor: pointer;
     transition: filter .15s ease, transform .1s ease;
   }
@@ -172,8 +193,8 @@
   .souffleur-panel {
     background: var(--souffleur-bg);
     border: 1px solid var(--souffleur-border);
-    border-radius: 10px;
-    padding: 16px;
+    border-radius: 16px;
+    padding: 18px;
   }
   .souffleur-panel h2 { color: var(--souffleur); }
   .pulse-title { font-weight: 700; font-size: 13px; color: var(--souffleur); margin-bottom: 2px; }
@@ -184,8 +205,8 @@
     color: var(--item-text);
     border: 1px solid var(--souffleur-border);
     border-left: 3px solid var(--souffleur);
-    border-radius: 6px;
-    padding: 10px 12px;
+    border-radius: 12px;
+    padding: 12px 14px;
     margin-bottom: 10px;
     font-size: 14px;
   }
@@ -203,9 +224,10 @@
   .cards { display: flex; gap: 10px; flex-wrap: wrap; }
   #discussionCards .card { flex: 1 1 220px; cursor: pointer; }
   .card {
-    flex: 1; border: 1px solid var(--border); border-radius: 8px; padding: 14px;
-    cursor: pointer; background: var(--input-bg);
+    flex: 1; border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    cursor: pointer; background: var(--input-bg); transition: border-color .15s ease;
   }
+  .card:hover { border-color: var(--border-soft); }
   .card.selected { border-color: var(--accent); background: var(--selected-bg); }
   .card h4 { margin: 0 0 4px; font-size: 14px; }
   .card p { margin: 0; font-size: 12px; color: var(--muted); }
@@ -237,7 +259,7 @@
   #themeToggleBtn { white-space: nowrap; }
   .stats-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
   .stat-tile {
-    background: var(--input-bg); border: 1px solid var(--border); border-radius: 8px;
+    background: var(--input-bg); border: 1px solid var(--border); border-radius: 10px;
     padding: 10px 16px; min-width: 110px;
   }
   .stat-tile .n { font-size: 20px; font-weight: 700; }
@@ -245,20 +267,19 @@
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="top-row">
-    <div>
-      <h1><span class="logo">🗣️</span> Souffleur Web <span class="badge">v3</span></h1>
-      <div class="sub">Capture l'audio système de ce PC (partage d'écran) + ton micro sur 2 canaux séparés, transcrit en direct. Rien à installer.</div>
+<div class="app-shell">
+  <nav class="sidebar">
+    <div class="sidebar-logo"><span class="logo-badge">🗣️</span> Souffleur</div>
+    <button id="tabMeetingBtn" class="sidebar-link active">📡 Réunion</button>
+    <button id="tabHistoryBtn" class="sidebar-link">🗂️ Historique</button>
+    <button id="tabSettingsBtn" class="sidebar-link">⚙️ Réglages</button>
+    <div class="sidebar-footer">
+      <button class="secondary small" id="themeToggleBtn" type="button">☀️ Clair</button>
     </div>
-    <button class="secondary small" id="themeToggleBtn" type="button">☀️ Clair</button>
-  </div>
-
-  <div class="tabs">
-    <button id="tabMeetingBtn" class="active">🎙️ Réunion</button>
-    <button id="tabHistoryBtn">🗂️ Historique</button>
-    <button id="tabSettingsBtn">⚙️ Réglages</button>
-  </div>
+  </nav>
+  <div class="main-area">
+  <div class="wrap">
+  <div class="sub" style="margin-top:0;">Capture l'audio système de ce PC (partage d'écran) + ton micro sur 2 canaux séparés, transcrit en direct. Rien à installer.</div>
 
   <div id="tabMeeting">
     <!-- ===== SETUP WIZARD (écrans séparés, comme le mobile) ===== -->
@@ -591,6 +612,8 @@
       </div>
       <div class="hint" id="audioFolderStatus">Aucun dossier choisi — l'audio reste seulement dans le navigateur.</div>
     </div>
+  </div>
+  </div>
   </div>
 </div>
 
