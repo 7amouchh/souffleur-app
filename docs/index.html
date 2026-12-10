@@ -195,6 +195,8 @@
     border: 1px solid var(--souffleur-border);
     border-radius: 16px;
     padding: 18px;
+    max-height: 78vh;
+    overflow-y: auto;
   }
   .souffleur-panel h2 { color: var(--souffleur); }
   .pulse-title { font-weight: 700; font-size: 13px; color: var(--souffleur); margin-bottom: 2px; }
@@ -443,12 +445,12 @@
             <input type="text" id="freeChatInput" placeholder="Poser une question libre au souffleur..." style="flex:1; min-width:160px;" />
             <button id="freeChatBtn" class="secondary small" type="button">💬 Demander</button>
           </div>
-          <details id="briefingDetails" class="hidden" style="margin-bottom:10px;">
+          <div id="suggestions"><div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div></div>
+          <details id="briefingDetails" class="hidden" style="margin-top:10px;">
             <summary style="cursor:pointer; color:var(--muted); font-size:12px;">📋 Briefing de préparation</summary>
             <div id="briefingText" class="hint" style="white-space:pre-wrap; margin-top:6px;"></div>
           </details>
-          <div id="meetingPulse" class="hint" style="margin-bottom:10px;">Résumé en direct : pas encore assez de contenu pour résumer.</div>
-          <div id="suggestions"><div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div></div>
+          <div id="meetingPulse" class="hint" style="margin-top:10px;">Résumé en direct : pas encore assez de contenu pour résumer.</div>
         </div>
         <div class="panel" id="dashboardGlossaryPanel">
           <h2 id="dashboardGlossaryTitle">📖 Glossaire</h2>
@@ -2415,10 +2417,10 @@
       if (!interimDivs[speakerKey]) {
         interimDivs[speakerKey] = document.createElement('div');
         interimDivs[speakerKey].className = 'interim';
-        transcriptEl.appendChild(interimDivs[speakerKey]);
+        transcriptEl.insertBefore(interimDivs[speakerKey], transcriptEl.firstChild);
       }
       interimDivs[speakerKey].textContent = labelFor(speakerKey) + ' : ' + text;
-      transcriptEl.scrollTop = transcriptEl.scrollHeight;
+      transcriptEl.scrollTop = 0;
       return;
     }
     if (interimDivs[speakerKey]) { interimDivs[speakerKey].remove(); interimDivs[speakerKey] = null; }
@@ -2438,19 +2440,19 @@
     if (speakerKey !== 'me') spk.addEventListener('click', () => renameSpeaker(speakerKey));
     line.appendChild(spk);
     line.appendChild(document.createTextNode(' : ' + text));
-    transcriptEl.appendChild(line);
+    transcriptEl.insertBefore(line, transcriptEl.firstChild);
 
     if (translateEnabledEl.checked) {
       const trDiv = document.createElement('div');
       trDiv.className = 'tr-line';
       trDiv.textContent = 'Traduction...';
-      transcriptEl.appendChild(trDiv);
+      transcriptEl.insertBefore(trDiv, line.nextSibling);
       translateText(text).then((t) => {
         trDiv.textContent = t;
         lineData.tr = t;
       }).catch(() => { trDiv.textContent = 'Traduction indisponible.'; });
     }
-    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    transcriptEl.scrollTop = 0;
 
     recentText = (recentText + ' ' + text).slice(-1200);
     // Ajoute à la liste cumulative tout terme du glossaire qui vient d'être
