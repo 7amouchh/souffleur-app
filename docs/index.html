@@ -580,7 +580,24 @@
           <input type="password" id="geminiKey" placeholder="AIza..." />
         </div>
       </div>
-      <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement. L'historique des réunions est lui aussi stocké seulement dans ce navigateur, sur ce PC.</div>
+      <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement.</div>
+    </div>
+
+    <div class="panel" id="lfsPanel">
+      <h2>💾 Sauvegarde sur un fichier (ce PC, ou un autre)</h2>
+      <div class="hint">Connecte l'app à un fichier sur ton PC : toute ta configuration (clés, glossaire, discussions, mémoire des intervenants, historique des réunions) y est automatiquement sauvegardée à chaque modification. Choisis ce fichier dans un dossier déjà synchronisé par ton appli Google Drive/OneDrive sur ce PC pour le retrouver automatiquement sur un autre PC.</div>
+      <div class="status" id="lfsStatus">Non configuré.</div>
+      <div class="controls" id="lfsActionsNone">
+        <button class="secondary small" id="lfsCreateBtn" type="button">📁 Créer le fichier de sauvegarde ici</button>
+        <button class="secondary small" id="lfsOpenBtn" type="button">📂 Se connecter à un fichier existant</button>
+      </div>
+      <div class="controls hidden" id="lfsActionsConnected">
+        <button class="secondary small" id="lfsReloadBtn" type="button">🔄 Recharger depuis le fichier</button>
+        <button class="secondary small" id="lfsForgetBtn" type="button">❌ Oublier ce fichier</button>
+      </div>
+      <div class="controls hidden" id="lfsActionsPermission">
+        <button class="small" id="lfsReconnectBtn" type="button">🔓 Reconnecter (1 clic)</button>
+      </div>
     </div>
 
     <div class="panel">
@@ -3496,10 +3513,174 @@
     });
   }
 
+  // ---------------- Sauvegarde locale sur fichier (File System Access API) ----------------
+  // Permet de connecter l'app à un fichier JSON choisi sur le PC (par ex. dans
+  // un dossier déjà synchronisé par Google Drive/OneDrive installé sur la
+  // machine) : toute la config + historique y est écrite automatiquement à
+  // chaque modification, et rechargée à l'ouverture. Aucun compte Google
+  // requis ici — contrairement au champ "driveUrl/driveToken" existant qui
+  // sert uniquement à la synchro des discussions Daijour via Apps Script.
+  const LFS_KEYS = [
+    'souffleur_web_theme', 'souffleur_web_speaker_memory', 'souffleur_web_daijour_discussions',
+    'souffleur_web_standard_discussions', 'souffleur_web_standard_kb', 'souffleur_web_config',
+    'souffleur_web_toasts_enabled', 'souffleur_web_glossary', 'souffleur_web_kb',
+    'souffleur_web_keywords', 'souffleur_web_qa_history', 'souffleur_web_history',
+  ];
+  const LFS_DB = 'souffleur_fs_handles', LFS_STORE = 'handles', LFS_KEY = 'backupFile';
+  const lfsStatusEl = $('lfsStatus');
+  const lfsActionsNoneEl = $('lfsActionsNone');
+  const lfsActionsConnectedEl = $('lfsActionsConnected');
+  const lfsActionsPermissionEl = $('lfsActionsPermission');
+  const lfsCreateBtn = $('lfsCreateBtn');
+  const lfsOpenBtn = $('lfsOpenBtn');
+  const lfsReloadBtn = $('lfsReloadBtn');
+  const lfsForgetBtn = $('lfsForgetBtn');
+  const lfsReconnectBtn = $('lfsReconnectBtn');
+  let lfsFileHandle = null;
+  let lfsSyncTimer = null;
+
+  function lfsOpenDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(LFS_DB, 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore(LFS_STORE); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function lfsSaveHandle(handle) {
+    const db = await lfsOpenDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(LFS_STORE, 'readwrite');
+      tx.objectStore(LFS_STORE).put(handle, LFS_KEY);
+      tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+    });
+  }
+  async function lfsLoadHandle() {
+    const db = await lfsOpenDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(LFS_STORE, 'readonly');
+      const req = tx.objectStore(LFS_STORE).get(LFS_KEY);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function lfsClearHandle() {
+    const db = await lfsOpenDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(LFS_STORE, 'readwrite');
+      tx.objectStore(LFS_STORE).delete(LFS_KEY);
+      tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+    });
+  }
+  function lfsSetUi(state, extra) {
+    lfsActionsNoneEl.classList.toggle('hidden', state !== 'none');
+    lfsActionsConnectedEl.classList.toggle('hidden', state !== 'connected' && state !== 'error');
+    lfsActionsPermissionEl.classList.toggle('hidden', state !== 'needs-permission');
+    const name = lfsFileHandle ? lfsFileHandle.name : '';
+    if (state === 'none') lfsStatusEl.textContent = 'Non configuré — aucune sauvegarde automatique sur fichier.';
+    if (state === 'connected') lfsStatusEl.textContent = '✅ Connecté à "' + name + '" — dernière sauvegarde : ' + (extra || new Date()).toLocaleTimeString('fr-FR');
+    if (state === 'needs-permission') lfsStatusEl.textContent = '🔒 Fichier "' + name + '" connu mais l\'accès doit être reconfirmé (sécurité du navigateur, une fois par session).';
+    if (state === 'error') lfsStatusEl.textContent = '⚠️ Erreur de sauvegarde sur "' + name + '" : ' + (extra || '');
+  }
+  async function lfsWriteNow() {
+    if (!lfsFileHandle) return;
+    try {
+      const perm = await lfsFileHandle.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') { lfsSetUi('needs-permission'); return; }
+      const data = {};
+      LFS_KEYS.forEach((k) => { const v = localStorage.getItem(k); if (v !== null) data[k] = v; });
+      const writable = await lfsFileHandle.createWritable();
+      await writable.write(JSON.stringify(data));
+      await writable.close();
+      lfsSetUi('connected');
+    } catch (e) { lfsSetUi('error', e.message); }
+  }
+  function scheduleLocalFileSync() {
+    if (!lfsFileHandle) return;
+    clearTimeout(lfsSyncTimer);
+    lfsSyncTimer = setTimeout(lfsWriteNow, 1500);
+  }
+  async function lfsReadAndApply() {
+    if (!lfsFileHandle) return;
+    try {
+      const perm = await lfsFileHandle.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') { lfsSetUi('needs-permission'); return; }
+      const file = await lfsFileHandle.getFile();
+      const text = await file.text();
+      if (text && text.trim()) {
+        const data = JSON.parse(text);
+        Object.keys(data).forEach((k) => { if (LFS_KEYS.indexOf(k) !== -1) localStorage.setItem(k, data[k]); });
+        loadConfig();
+        renderDiscussionCards();
+        renderStandardDiscussionCards();
+      }
+      lfsSetUi('connected');
+    } catch (e) { lfsSetUi('error', e.message); }
+  }
+  async function lfsConnect(handle) {
+    lfsFileHandle = handle;
+    try { await lfsSaveHandle(handle); } catch (e) {}
+    await lfsReadAndApply();
+  }
+  if (!window.showSaveFilePicker || !window.showOpenFilePicker) {
+    lfsActionsNoneEl.innerHTML = '';
+    lfsStatusEl.textContent = 'Non disponible dans ce navigateur (nécessite Chrome ou Edge).';
+  } else {
+    lfsCreateBtn.addEventListener('click', async () => {
+      try {
+        const handle = await window.showSaveFilePicker({
+          suggestedName: 'souffleur-sauvegarde.json',
+          types: [{ description: 'Sauvegarde Souffleur', accept: { 'application/json': ['.json'] } }],
+        });
+        await lfsConnect(handle);
+        scheduleLocalFileSync();
+      } catch (e) { /* annulé par l'utilisateur */ }
+    });
+    lfsOpenBtn.addEventListener('click', async () => {
+      try {
+        const [handle] = await window.showOpenFilePicker({
+          types: [{ description: 'Sauvegarde Souffleur', accept: { 'application/json': ['.json'] } }],
+        });
+        await lfsConnect(handle);
+      } catch (e) { /* annulé par l'utilisateur */ }
+    });
+    lfsReloadBtn.addEventListener('click', () => lfsReadAndApply());
+    lfsForgetBtn.addEventListener('click', async () => {
+      lfsFileHandle = null;
+      try { await lfsClearHandle(); } catch (e) {}
+      lfsSetUi('none');
+    });
+    lfsReconnectBtn.addEventListener('click', async () => {
+      if (!lfsFileHandle) return;
+      try {
+        const perm = await lfsFileHandle.requestPermission({ mode: 'readwrite' });
+        if (perm === 'granted') await lfsReadAndApply();
+        else lfsSetUi('needs-permission');
+      } catch (e) { lfsSetUi('error', e.message); }
+    });
+  }
+  async function initLocalFileSync() {
+    if (!window.showSaveFilePicker) return;
+    try {
+      const handle = await lfsLoadHandle();
+      if (handle) { lfsFileHandle = handle; await lfsReadAndApply(); }
+    } catch (e) { /* pas de fichier connecté précédemment */ }
+  }
+  // Toute écriture souffleur_web_* dans localStorage déclenche une
+  // sauvegarde (différée) sur le fichier connecté, s'il y en a un.
+  (function () {
+    const _setItem = localStorage.setItem.bind(localStorage);
+    localStorage.setItem = function (key, value) {
+      _setItem(key, value);
+      if (typeof key === 'string' && key.indexOf('souffleur_web_') === 0) scheduleLocalFileSync();
+    };
+  })();
+
   loadConfig();
   mergeDaijourDiscussions(SEED_DAIJOUR_DISCUSSIONS);
   mergeGlossary(SEED_GLOSSARY);
   showStep();
+  initLocalFileSync();
   // Synchronise automatiquement au chargement si Drive est déjà configuré,
   // pour que le glossaire soit prêt sans clic manuel à chaque session.
   if (driveConfig()) performDriveSync();
