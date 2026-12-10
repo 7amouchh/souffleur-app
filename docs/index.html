@@ -414,6 +414,7 @@
         <div class="controls">
           <button id="stopBtn" class="secondary">Terminer la réunion</button>
           <button id="muteMicBtn" class="secondary" type="button">🎙️ Couper le micro</button>
+          <button id="micIsMeBtn" class="secondary" type="button" title="À utiliser sans casque : si le micro capte quelqu'un d'autre que toi, dis-le ici.">🙋 Au micro : c'est moi</button>
           <button id="resumeSysAudioBtn" class="secondary hidden" type="button">🔁 Repartager le son système</button>
           <span id="meetingClock" class="meeting-clock" title="Durée de la réunion">00:00</span>
           <label style="display:flex; align-items:center; gap:6px; color:var(--text); margin:0;">
@@ -714,6 +715,7 @@
   const translateEnabledEl = $('translateEnabled');
   const translateEnabledLiveEl = $('translateEnabledLive');
   const muteMicBtn = $('muteMicBtn');
+  const micIsMeBtn = $('micIsMeBtn');
   const resumeSysAudioBtn = $('resumeSysAudioBtn');
   const meetingLanguageEl = $('meetingLanguage');
   const meetingLanguageLiveEl = $('meetingLanguageLive');
@@ -1271,6 +1273,20 @@
     micStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
     muteMicBtn.textContent = micMuted ? '🔇 Micro coupé (cliquer pour réactiver)' : '🎙️ Couper le micro';
     muteMicBtn.classList.toggle('danger-active', micMuted);
+  });
+
+  // ---------------- "Au micro : c'est moi / pas moi" ----------------
+  // Sans casque (ex. téléphone posé en réunion), le micro peut capter
+  // quelqu'un d'autre que l'utilisateur. Par défaut tout ce qui vient du
+  // micro est attribué à "Moi" (micIsMe = true). Ce bouton permet de dire
+  // "ce n'est pas moi qui parle au micro en ce moment" — les phrases captées
+  // sont alors attribuées à un intervenant distinct ("Intervenant micro"),
+  // renommable comme les autres. Un nouveau clic repasse sur "c'est moi".
+  let micIsMe = true;
+  micIsMeBtn.addEventListener('click', () => {
+    micIsMe = !micIsMe;
+    micIsMeBtn.textContent = micIsMe ? '🙋 Au micro : c\'est moi' : '🙅 Au micro : pas moi';
+    micIsMeBtn.classList.toggle('danger-active', !micIsMe);
   });
 
   // ---------------- Boutons manuels du souffleur ----------------
@@ -2021,6 +2037,7 @@
 
   function defaultLabel(speakerKey) {
     if (speakerKey === 'me') return 'Moi';
+    if (speakerKey === 'micOther') return 'Intervenant (micro)';
     const n = Number(speakerKey.split(':')[1] || 0);
     return 'Intervenant ' + (n + 1);
   }
@@ -2210,7 +2227,7 @@
         if (!alt) return;
         const text = alt.transcript || '';
         if (!text) return;
-        handleTranscript(text, !!msg.is_final, alt.confidence, 'me');
+        handleTranscript(text, !!msg.is_final, alt.confidence, micIsMe ? 'me' : 'micOther');
       } catch (e) { /* ignore non-JSON frames */ }
     };
     wsMic.onerror = () => setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err');
@@ -2352,6 +2369,9 @@
     micMuted = false;
     muteMicBtn.textContent = '🎙️ Couper le micro';
     muteMicBtn.classList.remove('danger-active');
+    micIsMe = true;
+    micIsMeBtn.textContent = '🙋 Au micro : c\'est moi';
+    micIsMeBtn.classList.remove('danger-active');
     resumeSysAudioBtn.classList.add('hidden');
     meetingLanguage = meetingLanguageEl.value || 'multi';
     meetingLanguageLiveEl.value = meetingLanguage;
