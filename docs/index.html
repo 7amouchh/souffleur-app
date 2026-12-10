@@ -96,9 +96,15 @@
     transition: border-color .15s ease;
   }
   .panel h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
-  .step-indicator { display: flex; gap: 8px; margin-bottom: 16px; font-size: 12px; color: var(--muted); }
-  .step-indicator span { padding: 4px 10px; border-radius: 12px; border: 1px solid var(--border); transition: all .15s ease; }
-  .step-indicator span.active { color: #fff; border-color: var(--accent); background: var(--accent); }
+  .section-summary {
+    font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600;
+    text-transform: uppercase; letter-spacing: .04em; cursor: pointer; list-style: none;
+  }
+  .section-summary::-webkit-details-marker { display: none; }
+  .section-summary::before { content: '▸ '; }
+  details[open] > .section-summary::before { content: '▾ '; }
+  details[open] > .section-summary { margin-bottom: 12px; }
+  #stepType details, #stepTopic details, #stepChecklist details { margin: 0; }
   label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
   input[type=text], input[type=password], textarea, select {
     width: 100%;
@@ -154,18 +160,15 @@
      une réunion (pas besoin de cliquer sur un bouton). ---- */
   .live-grid {
     display: grid;
-    grid-template-columns: 1.3fr 1fr .9fr;
+    grid-template-columns: 1.1fr 1.3fr;
     gap: 20px;
     align-items: start;
   }
-  @media (max-width: 1100px) {
-    .live-grid { grid-template-columns: 1fr 1fr; }
-    .live-grid .panel:first-child { grid-column: 1 / -1; }
-  }
-  @media (max-width: 800px) { .live-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) { .live-grid { grid-template-columns: 1fr; } }
+  .view-tab.active-view { border-color: var(--accent); color: var(--accent); }
   #suggestions .item { font-size: 16px; }
   .meeting-clock { font-size: 18px; }
-  #dashboardGlossaryList { max-height: 78vh; overflow-y: auto; font-size: 15px; }
+  #dashboardGlossaryList { max-height: 72vh; overflow-y: auto; font-size: 15px; }
   .glossary-term { font-weight: 700; }
   #liveView .live-grid h2 { font-size: 20px; }
   #transcript, .transcript-view {
@@ -223,6 +226,30 @@
   .badge.addressed { background: var(--souffleur); color: #fff; }
   .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--souffleur); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; margin-right: 6px; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .souffleur-panel.flash { animation: souffleurFlash 1.4s ease; }
+  @keyframes souffleurFlash {
+    0% { box-shadow: 0 0 0 0 var(--souffleur); border-color: var(--souffleur); }
+    100% { box-shadow: 0 0 0 10px rgba(0,0,0,0); border-color: var(--souffleur-border); }
+  }
+  #souffleurBadge { background: var(--souffleur); color: #fff; }
+  #souffleurFloatBtn {
+    position: fixed; right: 24px; bottom: 24px; z-index: 40;
+    box-shadow: 0 4px 18px rgba(0,0,0,.35);
+  }
+  .toast-stack {
+    position: fixed; top: 20px; right: 24px; z-index: 50;
+    display: flex; flex-direction: column; gap: 10px; max-width: 320px;
+  }
+  .toast-card {
+    background: var(--item-bg); color: var(--item-text);
+    border: 1px solid var(--souffleur-border); border-left: 3px solid var(--souffleur);
+    border-radius: 12px; padding: 12px 14px; font-size: 13px;
+    box-shadow: 0 6px 20px rgba(0,0,0,.3);
+    animation: toastIn .25s ease;
+  }
+  @keyframes toastIn { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
+  .toast-card .q { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+  .toast-card .controls { margin-top: 8px; }
   .cards { display: flex; gap: 10px; flex-wrap: wrap; }
   #discussionCards .card { flex: 1 1 220px; cursor: pointer; }
   .card {
@@ -286,14 +313,9 @@
   <div id="tabMeeting">
     <!-- ===== SETUP WIZARD (écrans séparés, comme le mobile) ===== -->
     <div id="setupView">
-      <div class="step-indicator">
-        <span id="stepDot1">1. Type</span>
-        <span id="stepDot2">2. Sujet</span>
-        <span id="stepDot3">3. Checklist</span>
-      </div>
-
       <div class="panel" id="stepType">
-        <h2>Type de réunion</h2>
+        <details open>
+        <summary class="section-summary">Type de réunion</summary>
         <div class="cards">
           <div class="card" id="cardDaijour">
             <h4>Daijour</h4>
@@ -304,11 +326,12 @@
             <p>Réunion ponctuelle, pas de suivi particulier.</p>
           </div>
         </div>
-        <div class="controls"><button id="toStep2Btn">Suivant</button></div>
+        </details>
       </div>
 
-      <div class="panel hidden" id="stepTopic">
-        <h2>Sujet de la réunion</h2>
+      <div class="panel" id="stepTopic">
+        <details open>
+        <summary class="section-summary">Sujet de la réunion</summary>
         <div id="topicListWrap" class="hidden">
           <label>Discussion Daijour</label>
           <div class="hint">Choisis directement la discussion — le(s) sujet(s) lié(s) s'affichent sur chaque carte. Si la discussion touche plusieurs sujets (ex. un hebdo), tu choisis ensuite lequel concerne cette réunion précise. Se remplit aussi automatiquement depuis ton Drive (Daijour &gt; Discussions &gt; &lt;sujet&gt;) à chaque synchro.</div>
@@ -365,14 +388,12 @@
         <input type="text" id="topicInput" placeholder="Ex : Point archi du jeudi" />
         <label>Notes de préparation / contexte (optionnel)</label>
         <textarea id="context" placeholder="Colle ici ce que tu as préparé pour cette réunion : sujets, chiffres clés, points d'attention..."></textarea>
-        <div class="controls">
-          <button class="secondary" id="backTo1Btn">Précédent</button>
-          <button id="toStep3Btn">Suivant</button>
-        </div>
+        </details>
       </div>
 
-      <div class="panel hidden" id="stepChecklist">
-        <h2>Avant de commencer</h2>
+      <div class="panel" id="stepChecklist">
+        <details open>
+        <summary class="section-summary">Avant de commencer</summary>
         <div class="checklist-item">
           <div style="display:flex; justify-content:space-between; align-items:center;">
             <span>Mots-clés déclencheurs</span>
@@ -397,7 +418,6 @@
           <div class="hint">En "Auto", le souffleur répond aussi dans la langue détectée. Change-la à tout moment pendant la réunion si besoin (bouton dans la vue en direct).</div>
         </div>
         <div class="controls">
-          <button class="secondary" id="backTo2Btn">Précédent</button>
           <button id="startBtn">🖥️ Démarrer avec le son système (partage d'écran)</button>
         </div>
         <div class="controls" style="margin-top:4px;">
@@ -405,6 +425,7 @@
         </div>
         <div class="hint">Le partage d'écran est la seule façon dont un navigateur peut capter le son d'une appli comme Teams (limitation du navigateur, pas un choix de l'app) — utile si la réunion se passe ailleurs que dans tes haut-parleurs. "Micro seul" suffit si tu veux juste transcrire ta propre voix, ou si tout le monde est dans la même pièce avec un seul micro.</div>
         <div class="status" id="status">Au démarrage avec le son système, choisis "Tout l'écran" et coche "Partager l'audio système" dans la fenêtre Chrome.</div>
+        </details>
       </div>
     </div>
 
@@ -428,16 +449,28 @@
           </select>
         </div>
         <div class="status" id="liveStatus"></div>
-        <div class="hint">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer. Coupe le micro quand tu n'es pas celui qui parle si une autre personne autour de toi est captée par erreur.</div>
-        <div class="spk-chips" id="speakersLegend"></div>
+        <details id="liveHelpDetails">
+          <summary style="cursor:pointer; color:var(--muted); font-size:12px;">ℹ️ Aide &amp; intervenants</summary>
+          <div class="hint" style="margin-top:6px;">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer. Coupe le micro quand tu n'es pas celui qui parle si une autre personne autour de toi est captée par erreur.</div>
+          <div class="spk-chips" id="speakersLegend"></div>
+        </details>
       </div>
       <div class="live-grid">
-        <div class="panel">
-          <h2>Transcription en direct</h2>
-          <div id="transcript"></div>
+        <div class="panel" id="rightColPanel">
+          <div class="controls" style="margin-bottom:10px;">
+            <button id="viewTranscriptBtn" class="secondary small view-tab" type="button">📝 Transcription</button>
+            <button id="viewGlossaryBtn" class="secondary small view-tab" type="button">📖 Infos clés</button>
+          </div>
+          <div id="transcriptView">
+            <div id="transcript"></div>
+          </div>
+          <div id="glossaryView" class="hidden">
+            <h2 id="dashboardGlossaryTitle">📖 Glossaire</h2>
+            <div id="dashboardGlossaryList"></div>
+          </div>
         </div>
-        <div class="souffleur-panel">
-          <h2>🗣️ Souffleur</h2>
+        <div class="souffleur-panel" id="souffleurPanel">
+          <h2>🗣️ Souffleur <span id="souffleurBadge" class="badge hidden">0</span></h2>
           <div class="controls" style="margin-bottom:8px;">
             <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
             <button id="answerLastBtn" class="secondary small" type="button">⏪ Répondre au dernier passage</button>
@@ -453,11 +486,9 @@
           </details>
           <div id="meetingPulse" class="hint" style="margin-top:10px;">Résumé en direct : pas encore assez de contenu pour résumer.</div>
         </div>
-        <div class="panel" id="dashboardGlossaryPanel">
-          <h2 id="dashboardGlossaryTitle">📖 Glossaire</h2>
-          <div id="dashboardGlossaryList"></div>
-        </div>
       </div>
+      <button id="souffleurFloatBtn" class="hidden" type="button">🗣️ Nouvelle suggestion</button>
+      <div id="toastStack" class="toast-stack"></div>
     </div>
 
     <!-- ===== FINALIZE (review/correct/summarize) ===== -->
@@ -550,6 +581,15 @@
         </div>
       </div>
       <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement. L'historique des réunions est lui aussi stocké seulement dans ce navigateur, sur ce PC.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Affichage en réunion</h2>
+      <label style="display:flex; align-items:center; gap:8px; color:var(--text); margin:0;">
+        <input type="checkbox" id="toastsEnabledCheckbox" style="width:auto;" checked />
+        Afficher une notification flottante à chaque nouvelle suggestion du souffleur
+      </label>
+      <div class="hint">À désactiver si une pop-up flottante te gêne pendant un partage d'écran — le badge sur "🗣️ Souffleur" et le bouton flottant en bas à droite restent actifs dans tous les cas.</div>
     </div>
 
     <div class="panel">
@@ -670,6 +710,10 @@
   const meetingClockEl = $('meetingClock');
   const dashboardGlossaryListEl = $('dashboardGlossaryList');
   const dashboardGlossaryTitleEl = $('dashboardGlossaryTitle');
+  const viewTranscriptBtn = $('viewTranscriptBtn');
+  const viewGlossaryBtn = $('viewGlossaryBtn');
+  const transcriptViewEl = $('transcriptView');
+  const glossaryViewEl = $('glossaryView');
   const meetingPulseEl = $('meetingPulse');
   const setupView = $('setupView');
   const liveView = $('liveView');
@@ -716,6 +760,11 @@
   const translateEnabledLiveEl = $('translateEnabledLive');
   const muteMicBtn = $('muteMicBtn');
   const micIsMeBtn = $('micIsMeBtn');
+  const souffleurPanelEl = $('souffleurPanel');
+  const souffleurBadgeEl = $('souffleurBadge');
+  const souffleurFloatBtn = $('souffleurFloatBtn');
+  const toastStackEl = $('toastStack');
+  const toastsEnabledCheckbox = $('toastsEnabledCheckbox');
   const resumeSysAudioBtn = $('resumeSysAudioBtn');
   const meetingLanguageEl = $('meetingLanguage');
   const meetingLanguageLiveEl = $('meetingLanguageLive');
@@ -743,8 +792,6 @@
     try { localStorage.setItem('souffleur_web_theme', next); } catch (e) {}
   });
 
-  const stepType = $('stepType'), stepTopic = $('stepTopic'), stepChecklist = $('stepChecklist');
-  const stepDot1 = $('stepDot1'), stepDot2 = $('stepDot2'), stepDot3 = $('stepDot3');
 
   let meetingType = 'standard';
   let daijourDiscussions = []; // {id, name, subject} — gérées par l'utilisateur, persistées en localStorage
@@ -1288,6 +1335,75 @@
     micIsMeBtn.textContent = micIsMe ? '🙋 Au micro : c\'est moi' : '🙅 Au micro : pas moi';
     micIsMeBtn.classList.toggle('danger-active', !micIsMe);
   });
+
+  // ---------------- Onglets Transcription / Infos clés (colonne droite) ----------------
+  function setRightColView(view) {
+    transcriptViewEl.classList.toggle('hidden', view !== 'transcript');
+    glossaryViewEl.classList.toggle('hidden', view !== 'glossary');
+    viewTranscriptBtn.classList.toggle('active-view', view === 'transcript');
+    viewGlossaryBtn.classList.toggle('active-view', view === 'glossary');
+  }
+  viewTranscriptBtn.addEventListener('click', () => setRightColView('transcript'));
+  viewGlossaryBtn.addEventListener('click', () => setRightColView('glossary'));
+  setRightColView('transcript');
+
+  // ---------------- Mise en évidence du souffleur (badge + flash + bouton flottant) ----------------
+  let unseenSuggestionCount = 0;
+  function updateSouffleurBadge() {
+    const has = unseenSuggestionCount > 0;
+    souffleurBadgeEl.classList.toggle('hidden', !has);
+    souffleurBadgeEl.textContent = String(unseenSuggestionCount);
+    souffleurFloatBtn.classList.toggle('hidden', !has);
+    souffleurFloatBtn.textContent = '🗣️ ' + unseenSuggestionCount + ' nouvelle' + (unseenSuggestionCount > 1 ? 's' : '') + ' suggestion' + (unseenSuggestionCount > 1 ? 's' : '');
+  }
+  function notifyNewSuggestion() {
+    unseenSuggestionCount++;
+    updateSouffleurBadge();
+    souffleurPanelEl.classList.remove('flash');
+    void souffleurPanelEl.offsetWidth; // relance l'animation même si déjà en cours
+    souffleurPanelEl.classList.add('flash');
+  }
+  function markSuggestionsSeen() {
+    if (unseenSuggestionCount === 0) return;
+    unseenSuggestionCount = 0;
+    updateSouffleurBadge();
+  }
+  souffleurPanelEl.addEventListener('mouseenter', markSuggestionsSeen);
+  souffleurFloatBtn.addEventListener('click', () => {
+    souffleurPanelEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    markSuggestionsSeen();
+  });
+
+  // ---------------- Notification flottante (toast) à chaque suggestion ----------------
+  let toastsEnabled = true;
+  try { toastsEnabled = localStorage.getItem('souffleur_web_toasts_enabled') !== 'off'; } catch (e) {}
+  toastsEnabledCheckbox.checked = toastsEnabled;
+  toastsEnabledCheckbox.addEventListener('change', () => {
+    toastsEnabled = toastsEnabledCheckbox.checked;
+    try { localStorage.setItem('souffleur_web_toasts_enabled', toastsEnabled ? 'on' : 'off'); } catch (e) {}
+  });
+  function showSouffleurToast(label, trigger, addressed, card) {
+    if (!toastsEnabled) return;
+    const toast = document.createElement('div');
+    toast.className = 'toast-card';
+    toast.innerHTML =
+      '<div class="q">' + (addressed ? '👉 On vous parle — ' : '') + escapeHtml(label) + '</div>' +
+      '<div>' + escapeHtml(trigger.slice(0, 90)) + (trigger.length > 90 ? '…' : '') + '</div>' +
+      '<div class="controls">' +
+        '<button class="secondary small" data-act="view">👀 Voir</button>' +
+        '<button class="secondary small" data-act="close">✕ Fermer</button>' +
+      '</div>';
+    toastStackEl.appendChild(toast);
+    const remove = () => { if (toast.parentNode) toast.remove(); };
+    toast.querySelector('[data-act="view"]').addEventListener('click', () => {
+      souffleurPanelEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      markSuggestionsSeen();
+      remove();
+    });
+    toast.querySelector('[data-act="close"]').addEventListener('click', remove);
+    setTimeout(remove, 8000);
+  }
 
   // ---------------- Boutons manuels du souffleur ----------------
   captureQuestionBtn.addEventListener('click', () => {
@@ -1930,31 +2046,26 @@
     meetingType = 'daijour';
     cardDaijour.classList.add('selected');
     cardStandard.classList.remove('selected');
+    showStep();
   });
   cardStandard.addEventListener('click', () => {
     meetingType = 'standard';
     cardStandard.classList.add('selected');
     cardDaijour.classList.remove('selected');
+    showStep();
   });
 
   // ---------------- Wizard steps ----------------
-  function showStep(n) {
-    [stepType, stepTopic, stepChecklist].forEach((el) => el.classList.add('hidden'));
-    [stepDot1, stepDot2, stepDot3].forEach((el) => el.classList.remove('active'));
-    if (n === 1) { stepType.classList.remove('hidden'); stepDot1.classList.add('active'); }
-    if (n === 2) {
-      stepTopic.classList.remove('hidden'); stepDot2.classList.add('active');
-      topicListWrap.classList.toggle('hidden', meetingType !== 'daijour');
-      standardListWrap.classList.toggle('hidden', meetingType !== 'standard');
-      if (meetingType === 'daijour') renderDiscussionCards();
-      if (meetingType === 'standard') { renderStandardDiscussionCards(); refreshStandardDiscussionsFromDrive(); }
-    }
-    if (n === 3) { stepChecklist.classList.remove('hidden'); stepDot3.classList.add('active'); }
+  // Écran de configuration condensé (plus de 3 étapes séquentielles) :
+  // les 3 sections (type / sujet / checklist) sont visibles d'un coup,
+  // repliables via <details>. showStep() rafraîchit juste le contenu de
+  // la section "sujet" selon le type choisi.
+  function showStep() {
+    topicListWrap.classList.toggle('hidden', meetingType !== 'daijour');
+    standardListWrap.classList.toggle('hidden', meetingType !== 'standard');
+    if (meetingType === 'daijour') renderDiscussionCards();
+    if (meetingType === 'standard') { renderStandardDiscussionCards(); refreshStandardDiscussionsFromDrive(); }
   }
-  $('toStep2Btn').addEventListener('click', () => showStep(2));
-  $('backTo1Btn').addEventListener('click', () => showStep(1));
-  $('toStep3Btn').addEventListener('click', () => showStep(3));
-  $('backTo2Btn').addEventListener('click', () => showStep(2));
 
   // ---------------- Tabs ----------------
   const TAB_BUTTONS = [tabMeetingBtn, tabHistoryBtn, tabSettingsBtn];
@@ -2372,6 +2483,9 @@
     micIsMe = true;
     micIsMeBtn.textContent = '🙋 Au micro : c\'est moi';
     micIsMeBtn.classList.remove('danger-active');
+    unseenSuggestionCount = 0;
+    updateSouffleurBadge();
+    souffleurPanelEl.classList.remove('flash');
     resumeSysAudioBtn.classList.add('hidden');
     meetingLanguage = meetingLanguageEl.value || 'multi';
     meetingLanguageLiveEl.value = meetingLanguage;
@@ -2610,6 +2724,8 @@
         '<button class="secondary small" data-act="reformulate">✏️ Reformuler</button>' +
       '</div>';
     suggestionsEl.prepend(card);
+    notifyNewSuggestion();
+    showSouffleurToast(label, trigger, addressed, card);
     const answerEl = card.querySelector('.a');
     const actionsEl = card.querySelector('.item-actions');
 
@@ -3217,7 +3333,7 @@
     transcriptEl.innerHTML = '';
     suggestionsEl.innerHTML = '<div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div>';
     finalizeView.classList.add('hidden');
-    showStep(1);
+    showStep();
     setupView.classList.remove('hidden');
     setStatus('Réunion enregistrée. Prêt pour la suivante.', 'ok');
   });
@@ -3383,7 +3499,7 @@
   loadConfig();
   mergeDaijourDiscussions(SEED_DAIJOUR_DISCUSSIONS);
   mergeGlossary(SEED_GLOSSARY);
-  showStep(1);
+  showStep();
   // Synchronise automatiquement au chargement si Drive est déjà configuré,
   // pour que le glossaire soit prêt sans clic manuel à chaque session.
   if (driveConfig()) performDriveSync();
