@@ -2929,11 +2929,15 @@
     const langInstruction = lang === 'en'
       ? 'The meeting is in English: reply entirely in English.\n'
       : 'Réponds entièrement en français.\n';
-    return 'Tu es un assistant discret qui souffle une réponse à donner en réunion.\n' +
+    return 'Tu es le souffleur de Mohamed Ayadi, qui est en réunion en direct et a besoin d\'une réponse concrète à dire à l\'oral tout de suite.\n' +
       langInstruction +
-      (context ? ('Notes de préparation de l\'utilisateur :\n' + context + '\n\n') : '') +
-      'Extrait récent de la discussion :\n' + recent + '\n\n' +
-      'Point à traiter : ' + question + '\n\n' +
+      (context ? ('Base de connaissances et notes de préparation (appuie-toi EN PRIORITÉ dessus — faits, chiffres, dates, noms — plutôt que d\'inventer) :\n' + context + '\n\n') : '') +
+      'Extrait récent de la discussion (pour comprendre le contexte immédiat) :\n' + recent + '\n\n' +
+      'Ce qui vient d\'être dit, à traiter : ' + question + '\n\n' +
+      'Consignes :\n' +
+      '- Si l\'information nécessaire n\'est PAS dans ce qui précède, dis-le clairement ("je ne sais pas" / "je vérifie et je reviens vers vous") plutôt que d\'inventer une réponse qui a l\'air sûre d\'elle.\n' +
+      '- Reste collé à ce qui vient d\'être dit ("Ce qui vient d\'être dit") : ne réponds pas à une autre question que celle-là.\n' +
+      '- Pas de markdown, pas d\'introduction, à la première personne.\n\n' +
       'Réponds en deux parties, séparées EXACTEMENT par la ligne "' + DETAIL_SEP + '" :\n' +
       '1) Une réponse courte (1-2 phrases max), concrète, que l\'utilisateur peut dire telle quelle.\n' +
       '2) Après le séparateur, une version plus détaillée (4-6 phrases) avec plus de contexte/nuances.';
