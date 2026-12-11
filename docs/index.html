@@ -2843,7 +2843,7 @@
       const context = fullAiContext();
       const groqKey = groqKeyEl.value.trim();
       const geminiKey = geminiKeyEl.value.trim();
-      const prompt = buildPrompt(context, recentText, trigger, detectReplyLanguage()) + (extraInstruction || '');
+      const prompt = buildPrompt(context, recentText, trigger, detectReplyLanguage(), meetingType) + (extraInstruction || '');
       try {
         const answer = await askAI(groqKey, geminiKey, prompt);
         if (answer) {
@@ -2924,18 +2924,27 @@
   }
 
   const DETAIL_SEP = '---DETAIL---';
-  function buildPrompt(context, recent, question, replyLang) {
+  function buildPrompt(context, recent, question, replyLang, meetingKind) {
     const lang = replyLang || 'fr';
     const langInstruction = lang === 'en'
       ? 'The meeting is in English: reply entirely in English.\n'
       : 'Réponds entièrement en français.\n';
+    // Daijour : réunion de travail interne, factuelle — mieux vaut dire
+    // "je ne sais pas" que raconter n'importe quoi avec assurance.
+    // Standard (ex : entretien) : il ne faut JAMAIS laisser l'utilisateur
+    // silencieux/bloqué — s'il n'y a rien de solide dans le contexte, autant
+    // proposer une réponse plausible et utile en extrapolant, plutôt que de
+    // se dérober.
+    const groundingInstruction = meetingKind === 'standard'
+      ? '- Même si l\'information exacte n\'est pas dans ce qui précède, propose quand même une réponse plausible et utile (quitte à extrapoler intelligemment à partir du contexte) : il ne doit JAMAIS rester silencieux ou bloqué faute de réponse.\n'
+      : '- Si l\'information nécessaire n\'est PAS dans ce qui précède, dis-le clairement ("je ne sais pas" / "je vérifie et je reviens vers vous") plutôt que d\'inventer une réponse qui a l\'air sûre d\'elle.\n';
     return 'Tu es le souffleur de Mohamed Ayadi, qui est en réunion en direct et a besoin d\'une réponse concrète à dire à l\'oral tout de suite.\n' +
       langInstruction +
-      (context ? ('Base de connaissances et notes de préparation (appuie-toi EN PRIORITÉ dessus — faits, chiffres, dates, noms — plutôt que d\'inventer) :\n' + context + '\n\n') : '') +
+      (context ? ('Base de connaissances et notes de préparation (appuie-toi EN PRIORITÉ dessus — faits, chiffres, dates, noms) :\n' + context + '\n\n') : '') +
       'Extrait récent de la discussion (pour comprendre le contexte immédiat) :\n' + recent + '\n\n' +
       'Ce qui vient d\'être dit, à traiter : ' + question + '\n\n' +
       'Consignes :\n' +
-      '- Si l\'information nécessaire n\'est PAS dans ce qui précède, dis-le clairement ("je ne sais pas" / "je vérifie et je reviens vers vous") plutôt que d\'inventer une réponse qui a l\'air sûre d\'elle.\n' +
+      groundingInstruction +
       '- Reste collé à ce qui vient d\'être dit ("Ce qui vient d\'être dit") : ne réponds pas à une autre question que celle-là.\n' +
       '- Pas de markdown, pas d\'introduction, à la première personne.\n\n' +
       'Réponds en deux parties, séparées EXACTEMENT par la ligne "' + DETAIL_SEP + '" :\n' +
