@@ -523,6 +523,10 @@
             <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🗣️ Mon pitch (clique pour replier)</summary>
             <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; margin-top:6px; padding:10px; background:var(--item-bg); border-radius:10px;"></div>
           </details>
+          <div class="controls hidden" id="liveRecruiterQuestionsControls" style="margin-bottom:8px;">
+            <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">🙋 Entretien bientôt fini : questions à poser</button>
+          </div>
+          <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
           <div class="controls" style="margin-bottom:8px;">
             <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
             <button id="answerLastBtn" class="secondary small" type="button">⏪ Répondre au dernier passage</button>
@@ -576,9 +580,9 @@
       </div>
       <div class="panel hidden" id="recruiterQuestionsPanel">
         <h2>Questions à poser au recruteur</h2>
-        <div class="hint">Générées automatiquement à l'ouverture de cet écran, à partir de la fiche de poste (et de ce qui n'a pas déjà été abordé pendant l'entretien).</div>
+        <div class="hint">À partir de la fiche de poste (et de ce qui n'a pas déjà été abordé pendant l'entretien). Déjà générées en direct pendant la réunion ? Ce bouton régénère avec la transcription complète.</div>
         <div class="controls">
-          <button class="secondary small" id="genRecruiterQuestionsBtn" type="button">Régénérer (IA)</button>
+          <button class="secondary small" id="genRecruiterQuestionsBtn" type="button">Générer / régénérer (IA)</button>
         </div>
         <div id="recruiterQuestionsList" style="margin-top:8px;"></div>
       </div>
@@ -775,6 +779,9 @@
   const practiceQuestionsListEl = $('practiceQuestionsList');
   const pitchDetailsEl = $('pitchDetails');
   const pitchTextEl = $('pitchText');
+  const liveRecruiterQuestionsControlsEl = $('liveRecruiterQuestionsControls');
+  const liveRecruiterQuestionsBtn = $('liveRecruiterQuestionsBtn');
+  const liveRecruiterQuestionsListEl = $('liveRecruiterQuestionsList');
   const recruiterQuestionsPanelEl = $('recruiterQuestionsPanel');
   const genRecruiterQuestionsBtn = $('genRecruiterQuestionsBtn');
   const recruiterQuestionsListEl = $('recruiterQuestionsList');
@@ -2475,6 +2482,11 @@
     } else {
       pitchDetailsEl.classList.add('hidden');
     }
+    // Bouton "questions à poser" disponible pendant tout l'entretien (pas
+    // besoin d'arrêter l'enregistrement pour les voir) : c'est Mohamed qui
+    // décide du bon moment en cliquant, pas une détection automatique.
+    liveRecruiterQuestionsControlsEl.classList.toggle('hidden', meetingType !== 'entretien');
+    liveRecruiterQuestionsListEl.classList.add('hidden');
     const briefingNotes = contextEl.value.trim();
     if (briefingNotes) {
       briefingTextEl.textContent = briefingNotes;
@@ -3642,10 +3654,13 @@
     // volontairement absent) pour ne pas retarder l'affichage de l'écran.
     generateRecap();
 
-    // Questions à poser au recruteur : uniquement pour le type Entretien,
-    // générées elles aussi automatiquement à l'ouverture de cet écran.
+    // Questions à poser au recruteur : panneau visible uniquement pour le
+    // type Entretien ; génération sur clic (bouton "Régénérer"), pas
+    // automatique ici — le bouton en direct pendant la réunion est le moyen
+    // normal de les obtenir, celui-ci sert de rattrapage/régénération.
     recruiterQuestionsPanelEl.classList.toggle('hidden', meetingType !== 'entretien');
-    if (meetingType === 'entretien') generateRecruiterQuestions();
+    recruiterQuestionsListEl.classList.add('hidden');
+    recruiterQuestionsListEl.innerHTML = '';
   }
 
   autoCorrectBtn.addEventListener('click', async () => {
@@ -3794,36 +3809,44 @@
 
   // Questions à poser au recruteur (type Entretien uniquement) : générées à
   // partir de la fiche de poste, en évitant de reproposer une question déjà
-  // couverte pendant l'entretien (on donne la transcription comme repère).
-  async function generateRecruiterQuestions() {
+  // couverte pendant l'entretien (on donne la transcription en cours comme
+  // repère). Déclenchée par Mohamed lui-même (bouton en direct pendant la
+  // réunion, ou bouton sur l'écran de relecture) — jamais automatiquement :
+  // c'est lui qui sait quand l'entretien touche à sa fin, pas une détection.
+  async function generateRecruiterQuestions(listEl, btnEl) {
     const groqKey = groqKeyEl.value.trim();
     const geminiKey = geminiKeyEl.value.trim();
-    if (!groqKey && !geminiKey) return;
+    listEl.classList.remove('hidden');
+    if (!groqKey && !geminiKey) {
+      listEl.innerHTML = '<div class="hint">Pas de clé Groq/Gemini renseignée.</div>';
+      return;
+    }
     const jobDesc = entretienJobDescEl.value.trim();
     if (!jobDesc) {
-      recruiterQuestionsListEl.innerHTML = '<div class="hint">Renseigne la fiche de poste (écran de setup) pour générer des questions.</div>';
+      listEl.innerHTML = '<div class="hint">Renseigne la fiche de poste (écran de setup) pour générer des questions.</div>';
       return;
     }
     const transcript = finalizedLines.map((l) => labelFor(l.speakerKey) + ': ' + l.text).join('\n');
-    const prompt = 'Voici la fiche de poste d\'un entretien, et la transcription de l\'entretien qui vient de se terminer.\n' +
+    const prompt = 'Voici la fiche de poste d\'un entretien, et la transcription de l\'entretien en cours (ou qui vient de se terminer).\n' +
       'Propose 3 questions pertinentes et spécifiques que le candidat peut poser au recruteur maintenant, ' +
       'en évitant les sujets déjà abordés dans la transcription. Une question par ligne, sans numérotation ni introduction, en français.\n\n' +
       'Fiche de poste :\n' + jobDesc + '\n\n' +
-      'Transcription de l\'entretien :\n' + (transcript || '(vide)');
-    genRecruiterQuestionsBtn.disabled = true;
-    recruiterQuestionsListEl.innerHTML = '<span class="spinner"></span>';
+      'Transcription :\n' + (transcript || '(vide)');
+    if (btnEl) btnEl.disabled = true;
+    listEl.innerHTML = '<span class="spinner"></span>';
     try {
       const answer = await askAI(groqKey, geminiKey, prompt);
       const lines = (answer || '').split('\n').map((l) => l.replace(/^[\s*\d.\-]+/, '').trim()).filter(Boolean);
-      recruiterQuestionsListEl.innerHTML = lines.length
+      listEl.innerHTML = lines.length
         ? lines.map((q) => '<div class="glossary-term">' + escapeHtml(q) + '</div>').join('')
-        : '<div class="hint">Pas de clé Groq/Gemini renseignée.</div>';
+        : '<div class="hint">Pas de réponse générée.</div>';
     } catch (e) {
-      recruiterQuestionsListEl.innerHTML = '<div class="hint">Erreur : ' + escapeHtml(e.message) + '</div>';
+      listEl.innerHTML = '<div class="hint">Erreur : ' + escapeHtml(e.message) + '</div>';
     }
-    genRecruiterQuestionsBtn.disabled = false;
+    if (btnEl) btnEl.disabled = false;
   }
-  genRecruiterQuestionsBtn.addEventListener('click', generateRecruiterQuestions);
+  genRecruiterQuestionsBtn.addEventListener('click', () => generateRecruiterQuestions(recruiterQuestionsListEl, genRecruiterQuestionsBtn));
+  liveRecruiterQuestionsBtn.addEventListener('click', () => generateRecruiterQuestions(liveRecruiterQuestionsListEl, liveRecruiterQuestionsBtn));
 
   function renderActions() {
     actionsListEl.innerHTML = '';
