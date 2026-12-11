@@ -409,6 +409,9 @@
             <textarea id="entretienCv" placeholder="Colle ici ton CV (texte brut ou markdown)..." style="min-height:140px;"></textarea>
             <label style="margin-top:10px;">Fiche de poste</label>
             <textarea id="entretienJobDesc" placeholder="Colle ici l'offre / la fiche de poste visée..." style="min-height:100px;"></textarea>
+            <label style="margin-top:10px;">Points à mettre en avant (optionnel)</label>
+            <div class="hint">3-4 compétences/projets que tu veux absolument faire ressortir pendant l'entretien — le souffleur essaie de les glisser naturellement quand c'est pertinent.</div>
+            <textarea id="entretienGoals" placeholder="Ex : expérience Data Architect SNCF, certification DP-600, leadership technique..." style="min-height:70px;"></textarea>
           </div>
         </div>
         <label>Sujet / titre</label>
@@ -736,6 +739,7 @@
   const entretienCvEl = $('entretienCv');
   const entretienCvFileInput = $('entretienCvFileInput');
   const entretienJobDescEl = $('entretienJobDesc');
+  const entretienGoalsEl = $('entretienGoals');
   const standardDiscussionCardsEl = $('standardDiscussionCards');
   const newStandardDiscussionInput = $('newStandardDiscussionInput');
   const addStandardDiscussionBtn = $('addStandardDiscussionBtn');
@@ -1300,6 +1304,7 @@
         myNameInput.value = cfg.myName || '';
         entretienCvEl.value = cfg.entretienCv || '';
         entretienJobDescEl.value = cfg.entretienJobDesc || '';
+        entretienGoalsEl.value = cfg.entretienGoals || '';
         translateEnabledEl.checked = !!cfg.translateEnabled;
         translateEnabledLiveEl.checked = !!cfg.translateEnabled;
         driveUrlEl.value = cfg.driveUrl || '';
@@ -1353,13 +1358,14 @@
         myName: myNameInput.value,
         entretienCv: entretienCvEl.value,
         entretienJobDesc: entretienJobDescEl.value,
+        entretienGoals: entretienGoalsEl.value,
         translateEnabled: translateEnabledEl.checked,
         driveUrl: driveUrlEl.value,
         driveToken: driveTokenEl.value,
       }));
     } catch (e) { /* ignore */ }
   }
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, translateEnabledEl, driveUrlEl, driveTokenEl]
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   // Les deux cases "traduire en direct" (Réglages + vue live) pilotent le même réglage.
   translateEnabledEl.addEventListener('change', () => { translateEnabledLiveEl.checked = translateEnabledEl.checked; });
@@ -1730,6 +1736,8 @@
       const jobDesc = entretienJobDescEl.value.trim();
       if (cv) parts.push('CV de Mohamed Ayadi (base PRIORITAIRE pour répondre à sa place) :\n' + capText(cv, CTX_PART_BUDGET));
       if (jobDesc) parts.push('Fiche de poste visée :\n' + capText(jobDesc, CTX_PART_BUDGET));
+      const goals = entretienGoalsEl.value.trim();
+      if (goals) parts.push('Points à mettre en avant discrètement pendant cet entretien (à glisser naturellement quand c\'est pertinent, sans forcer) :\n' + capText(goals, CTX_PART_BUDGET));
     }
     const ctx = contextEl.value.trim();
     if (ctx) parts.push(capText(ctx, CTX_PART_BUDGET));
@@ -3041,9 +3049,19 @@
       return '- Même si l\'information exacte n\'est pas dans ce qui précède, propose quand même une réponse plausible et utile (quitte à extrapoler intelligemment à partir du contexte) : il ne doit JAMAIS rester silencieux ou bloqué faute de réponse.\n';
     }
     if (meetingKind === 'entretien') {
-      return '- Base-toi EN PRIORITÉ sur le CV et la fiche de poste fournis pour rendre la réponse personnelle et crédible (expériences, compétences, projets réels). S\'il manque un détail précis, extrapole intelligemment à partir du profil plutôt que de rester silencieux : en entretien, il ne doit JAMAIS rester bloqué sans réponse.\n';
+      return '- Base-toi EN PRIORITÉ sur le CV et la fiche de poste fournis pour rendre la réponse personnelle et crédible (expériences, compétences, projets réels). S\'il manque un détail précis, extrapole intelligemment à partir du profil plutôt que de rester silencieux : en entretien, il ne doit JAMAIS rester bloqué sans réponse.\n' +
+        '- Si des "points à mettre en avant" figurent dans le contexte et sont pertinents pour cette question précise, glisse-les naturellement dans la réponse, sans forcer ni les citer tous à chaque fois.\n';
     }
     return '- Si l\'information nécessaire n\'est PAS dans ce qui précède, dis-le clairement ("je ne sais pas" / "je vérifie et je reviens vers vous") plutôt que d\'inventer une réponse qui a l\'air sûre d\'elle.\n';
+  }
+
+  // Détecte une question comportementale ("parlez-moi d'une fois où...")
+  // pour structurer la réponse au format STAR en entretien, plutôt qu'en
+  // texte libre — c'est le format attendu par les recruteurs pour ce type
+  // de question, et celui que suivent les copilotes d'entretien concurrents.
+  const BEHAVIORAL_RE = /\b(parlez-moi d'une fois|racontez-moi une fois|donnez-moi un exemple|un exemple o[uù]|d[ée]crivez une situation|comment avez-vous g[ée]r[ée]|comment as-tu g[ée]r[ée]|tell me about a time|give me an example|describe a situation|how did you handle)\b/i;
+  function isBehavioralQuestion(text) {
+    return BEHAVIORAL_RE.test(text);
   }
 
   // Prompt pour la réponse COURTE, streamée en direct par le modèle le plus
@@ -3056,6 +3074,13 @@
     const langInstruction = lang === 'en'
       ? 'The meeting is in English: reply entirely in English.\n'
       : 'Réponds entièrement en français.\n';
+    // En entretien, une question comportementale ("parlez-moi d'une fois
+    // où...") attend une réponse structurée en STAR (Situation / Tâche /
+    // Action / Résultat), même condensée — c'est le format attendu par les
+    // recruteurs, pas un texte libre.
+    const starInstruction = (meetingKind === 'entretien' && isBehavioralQuestion(question))
+      ? '- Question comportementale : structure la réponse en enchaînant naturellement Situation (contexte en une courte phrase) → Tâche (l\'objectif) → Action (ce que j\'ai fait concrètement) → Résultat (l\'impact, si possible chiffré). Pas de titres "Situation:"/"Tâche:" affichés, juste l\'enchaînement.\n'
+      : '';
     return 'Tu es le souffleur de Mohamed Ayadi, qui est en réunion en direct et a besoin d\'une réponse IMMÉDIATE à dire à l\'oral tout de suite.\n' +
       langInstruction +
       (context ? ('Base de connaissances et notes de préparation (appuie-toi EN PRIORITÉ dessus — faits, chiffres, dates, noms) :\n' + context + '\n\n') : '') +
@@ -3063,9 +3088,10 @@
       'Ce qui vient d\'être dit, à traiter : ' + question + '\n\n' +
       'Consignes :\n' +
       groundingInstruction(meetingKind) +
+      starInstruction +
       '- Reste collé à ce qui vient d\'être dit ("Ce qui vient d\'être dit") : ne réponds pas à une autre question que celle-là.\n' +
       '- Pas de markdown, pas d\'introduction, à la première personne.\n' +
-      '- UNE SEULE réponse courte (1-2 phrases max), concrète, que l\'utilisateur peut dire telle quelle. Rien d\'autre, pas de deuxième partie.';
+      '- UNE SEULE réponse courte (1-2 phrases max, 3-4 si format STAR), concrète, que l\'utilisateur peut dire telle quelle. Rien d\'autre, pas de deuxième partie.';
   }
 
   // Prompt pour la version DÉTAILLÉE, chargée paresseusement (seulement si
@@ -3075,12 +3101,16 @@
     const langInstruction = lang === 'en'
       ? 'Reply entirely in English.\n'
       : 'Réponds entièrement en français.\n';
+    const starInstruction = (meetingKind === 'entretien' && isBehavioralQuestion(question))
+      ? '- Question comportementale : développe chaque étape du format STAR (Situation, Tâche, Action, Résultat) avec plus de détails concrets, toujours sans afficher les titres.\n'
+      : '';
     return 'Tu viens de souffler cette réponse courte à Mohamed Ayadi, en réunion en direct : "' + shortAnswer + '"\n' +
       langInstruction +
       (context ? ('Base de connaissances et notes de préparation :\n' + context + '\n\n') : '') +
       'Ce qui vient d\'être dit : ' + question + '\n\n' +
       'Développe maintenant une version plus détaillée (4-6 phrases), avec plus de contexte/nuances, cohérente avec la réponse courte ci-dessus (ne te contredis pas).\n' +
       groundingInstruction(meetingKind) +
+      starInstruction +
       '- Pas de markdown, pas d\'introduction, à la première personne.';
   }
 
