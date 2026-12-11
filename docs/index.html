@@ -332,6 +332,10 @@
             <h4>Standard</h4>
             <p>Réunion ponctuelle, pas de suivi particulier.</p>
           </div>
+          <div class="card" id="cardEntretien">
+            <h4>Entretien</h4>
+            <p>Entretien (embauche, interne...) : CV + fiche de poste comme base.</p>
+          </div>
         </div>
         </details>
       </div>
@@ -389,6 +393,14 @@
           <div id="standardHistoryWrap" class="hidden" style="margin-top:12px;">
             <label>Réunions précédentes sur cette discussion</label>
             <div id="standardHistoryList"></div>
+          </div>
+
+          <div id="entretienFieldsWrap" class="hidden" style="margin-top:12px;">
+            <label>Mon CV</label>
+            <div class="hint">Base PRIORITAIRE utilisée par le souffleur pour répondre à ta place : expériences, compétences, projets réels. Le souffleur extrapole dessus plutôt que de rester muet s'il manque un détail précis.</div>
+            <textarea id="entretienCv" placeholder="Colle ici ton CV (texte brut)..." style="min-height:140px;"></textarea>
+            <label style="margin-top:10px;">Fiche de poste</label>
+            <textarea id="entretienJobDesc" placeholder="Colle ici l'offre / la fiche de poste visée..." style="min-height:100px;"></textarea>
           </div>
         </div>
         <label>Sujet / titre</label>
@@ -711,6 +723,9 @@
   const addDiscussionBtn = $('addDiscussionBtn');
   const resetDiscussionsBtn = $('resetDiscussionsBtn');
   const standardListWrap = $('standardListWrap');
+  const entretienFieldsWrap = $('entretienFieldsWrap');
+  const entretienCvEl = $('entretienCv');
+  const entretienJobDescEl = $('entretienJobDesc');
   const standardDiscussionCardsEl = $('standardDiscussionCards');
   const newStandardDiscussionInput = $('newStandardDiscussionInput');
   const addStandardDiscussionBtn = $('addStandardDiscussionBtn');
@@ -724,6 +739,7 @@
   const standardHistoryListEl = $('standardHistoryList');
   const cardDaijour = $('cardDaijour');
   const cardStandard = $('cardStandard');
+  const cardEntretien = $('cardEntretien');
   const startBtn = $('startBtn');
   const startMicOnlyBtn = $('startMicOnlyBtn');
   const stopBtn = $('stopBtn');
@@ -1272,6 +1288,8 @@
         geminiKeyEl.value = cfg.gemini || '';
         contextEl.value = cfg.context || '';
         myNameInput.value = cfg.myName || '';
+        entretienCvEl.value = cfg.entretienCv || '';
+        entretienJobDescEl.value = cfg.entretienJobDesc || '';
         translateEnabledEl.checked = !!cfg.translateEnabled;
         translateEnabledLiveEl.checked = !!cfg.translateEnabled;
         driveUrlEl.value = cfg.driveUrl || '';
@@ -1323,13 +1341,15 @@
         gemini: geminiKeyEl.value,
         context: contextEl.value,
         myName: myNameInput.value,
+        entretienCv: entretienCvEl.value,
+        entretienJobDesc: entretienJobDescEl.value,
         translateEnabled: translateEnabledEl.checked,
         driveUrl: driveUrlEl.value,
         driveToken: driveTokenEl.value,
       }));
     } catch (e) { /* ignore */ }
   }
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, myNameInput, translateEnabledEl, driveUrlEl, driveTokenEl]
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   // Les deux cases "traduire en direct" (Réglages + vue live) pilotent le même réglage.
   translateEnabledEl.addEventListener('change', () => { translateEnabledLiveEl.checked = translateEnabledEl.checked; });
@@ -1488,15 +1508,17 @@
   // extrait de leur contenu) — pas le glossaire Daijour, qui n'a rien à
   // faire là.
   function renderDashboardGlossary() {
-    if (meetingType === 'standard') {
-      dashboardGlossaryTitleEl.textContent = '📌 Infos clés — ' + (selectedStandardDiscussion || 'discussion');
-      const kbText = (standardKb[selectedStandardDiscussion] || '').trim();
-      if (!selectedStandardDiscussion) {
+    if (meetingType === 'standard' || meetingType === 'entretien') {
+      dashboardGlossaryTitleEl.textContent = meetingType === 'entretien'
+        ? '📌 Infos clés — Entretien'
+        : '📌 Infos clés — ' + (selectedStandardDiscussion || 'discussion');
+      const kbText = sourceKbText();
+      if (meetingType === 'standard' && !selectedStandardDiscussion) {
         dashboardGlossaryListEl.innerHTML = '<div class="hint">Aucune discussion sélectionnée.</div>';
         return;
       }
       if (!kbText) {
-        dashboardGlossaryListEl.innerHTML = '<div class="hint">Aucune base déposée pour cette discussion.</div>';
+        dashboardGlossaryListEl.innerHTML = '<div class="hint">Aucune base déposée (CV / fiche de poste / discussion).</div>';
         return;
       }
       // readStandardFolderFromDrive() préfixe chaque fichier déposé par
@@ -1683,7 +1705,7 @@
         parts.push(label + '\n' + capText(subjectCtx, CTX_PART_BUDGET));
       }
     }
-    if (meetingType === 'standard' && topicInput.value.trim()) {
+    if ((meetingType === 'standard' || meetingType === 'entretien') && topicInput.value.trim()) {
       const stdHist = getStandardDiscussionContext(topicInput.value.trim());
       if (stdHist) {
         parts.push('Historique des réunions précédentes sur cette même discussion ("' + topicInput.value.trim() + '") :\n' + capText(stdHist, CTX_PART_BUDGET));
@@ -1692,6 +1714,12 @@
       if (stdKbText) {
         parts.push('Base de connaissance de cette discussion ("' + topicInput.value.trim() + '") :\n' + capText(stdKbText, CTX_PART_BUDGET));
       }
+    }
+    if (meetingType === 'entretien') {
+      const cv = entretienCvEl.value.trim();
+      const jobDesc = entretienJobDescEl.value.trim();
+      if (cv) parts.push('CV de Mohamed Ayadi (base PRIORITAIRE pour répondre à sa place) :\n' + capText(cv, CTX_PART_BUDGET));
+      if (jobDesc) parts.push('Fiche de poste visée :\n' + capText(jobDesc, CTX_PART_BUDGET));
     }
     const ctx = contextEl.value.trim();
     if (ctx) parts.push(capText(ctx, CTX_PART_BUDGET));
@@ -1717,6 +1745,16 @@
     }
     if (meetingType === 'standard') {
       return (standardKb[selectedStandardDiscussion] || '').trim();
+    }
+    if (meetingType === 'entretien') {
+      const parts = [];
+      const stdKbText = (standardKb[selectedStandardDiscussion] || '').trim();
+      if (stdKbText) parts.push(stdKbText);
+      const cv = entretienCvEl.value.trim();
+      const jobDesc = entretienJobDescEl.value.trim();
+      if (cv) parts.push('## Mon CV\n\n' + cv);
+      if (jobDesc) parts.push('## Fiche de poste\n\n' + jobDesc);
+      return parts.join('\n\n');
     }
     return '';
   }
@@ -2139,12 +2177,21 @@
     meetingType = 'daijour';
     cardDaijour.classList.add('selected');
     cardStandard.classList.remove('selected');
+    cardEntretien.classList.remove('selected');
     showStep();
   });
   cardStandard.addEventListener('click', () => {
     meetingType = 'standard';
     cardStandard.classList.add('selected');
     cardDaijour.classList.remove('selected');
+    cardEntretien.classList.remove('selected');
+    showStep();
+  });
+  cardEntretien.addEventListener('click', () => {
+    meetingType = 'entretien';
+    cardEntretien.classList.add('selected');
+    cardDaijour.classList.remove('selected');
+    cardStandard.classList.remove('selected');
     showStep();
   });
 
@@ -2155,9 +2202,13 @@
   // la section "sujet" selon le type choisi.
   function showStep() {
     topicListWrap.classList.toggle('hidden', meetingType !== 'daijour');
-    standardListWrap.classList.toggle('hidden', meetingType !== 'standard');
+    // L'écran "Entretien" réutilise le même mécanisme de discussions que
+    // Standard (liste + base de connaissance par discussion), avec en plus
+    // les champs CV / fiche de poste dédiés.
+    standardListWrap.classList.toggle('hidden', meetingType !== 'standard' && meetingType !== 'entretien');
+    entretienFieldsWrap.classList.toggle('hidden', meetingType !== 'entretien');
     if (meetingType === 'daijour') renderDiscussionCards();
-    if (meetingType === 'standard') { renderStandardDiscussionCards(); refreshStandardDiscussionsFromDrive(); }
+    if (meetingType === 'standard' || meetingType === 'entretien') { renderStandardDiscussionCards(); refreshStandardDiscussionsFromDrive(); }
   }
 
   // ---------------- Tabs ----------------
@@ -3024,13 +3075,20 @@
         : '');
   }
 
+  // Deux modèles Groq : un très rapide pour la réponse courte qu'on streame
+  // en direct (gagnant de la course avec Gemini), un plus "fin" pour la
+  // version détaillée (chargée seulement à la demande, sur clic "Voir plus
+  // de détails" — on ne paie ce modèle plus lourd que si Mohamed en a besoin).
+  const GROQ_MODEL_FAST = 'llama-3.1-8b-instant';
+  const GROQ_MODEL_DETAIL = 'openai/gpt-oss-120b';
+
   async function askGroq(key, prompt) {
     return withRetry(async () => {
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
+          model: GROQ_MODEL_DETAIL,
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.4,
           max_tokens: 220,
@@ -3114,6 +3172,116 @@
       const parts = cand && cand.content && cand.content.parts;
       return parts && parts.map((p) => p.text).join('');
     });
+  }
+
+  // ---------------- Streaming + course Groq/Gemini ----------------
+  // Streame la réponse de Groq morceau par morceau (SSE) via onDelta, pour
+  // un affichage mot à mot au lieu d'attendre la réponse complète.
+  async function streamGroq(key, prompt, model, signal, onDelta) {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+      body: JSON.stringify({
+        model: model || GROQ_MODEL_FAST,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.4,
+        max_tokens: 400,
+        stream: true,
+      }),
+    });
+    if (!res.ok) throw new Error('Groq HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const line = chunk.replace(/^data:\s*/, '').trim();
+        if (!line || line === '[DONE]') continue;
+        try {
+          const json = JSON.parse(line);
+          const delta = json.choices && json.choices[0] && json.choices[0].delta && json.choices[0].delta.content;
+          if (delta) onDelta(delta);
+        } catch (e) { /* ligne SSE incomplète, ignorée */ }
+      }
+    }
+  }
+
+  // Même principe pour Gemini, via son endpoint streamGenerateContent en SSE.
+  async function streamGemini(key, prompt, signal, onDelta) {
+    const res = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=' + encodeURIComponent(key),
+      {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+      }
+    );
+    if (!res.ok) throw new Error('Gemini HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const line = chunk.replace(/^data:\s*/, '').trim();
+        if (!line) continue;
+        try {
+          const json = JSON.parse(line);
+          const cand = json.candidates && json.candidates[0];
+          const parts = cand && cand.content && cand.content.parts;
+          const delta = parts && parts.map((p) => p.text || '').join('');
+          if (delta) onDelta(delta);
+        } catch (e) { /* ligne SSE incomplète, ignorée */ }
+      }
+    }
+  }
+
+  // Lance Groq et Gemini EN PARALLÈLE (streaming) sur le même prompt : dès
+  // que l'un des deux produit son premier morceau, il devient le "gagnant"
+  // (ses morceaux suivants sont affichés via onDelta) et l'autre est annulé
+  // (AbortController) — on garde la latence du plus rapide des deux
+  // fournisseurs au lieu de toujours attendre Groq avant de basculer sur
+  // Gemini seulement en cas d'échec complet.
+  async function raceStream(groqKey, geminiKey, prompt, groqModel, onDelta) {
+    const runners = [];
+    if (groqKey) runners.push({ name: 'groq', ac: new AbortController(), run: (ac, cb) => streamGroq(groqKey, prompt, groqModel, ac.signal, cb) });
+    if (geminiKey) runners.push({ name: 'gemini', ac: new AbortController(), run: (ac, cb) => streamGemini(geminiKey, prompt, ac.signal, cb) });
+    if (!runners.length) return;
+    let winnerName = null;
+    let lastErr = null;
+    await new Promise((resolve) => {
+      let settled = 0;
+      runners.forEach((r) => {
+        r.run(r.ac, (delta) => {
+          if (!winnerName) {
+            winnerName = r.name;
+            runners.forEach((other) => { if (other !== r) { try { other.ac.abort(); } catch (e) {} } });
+          }
+          if (winnerName === r.name) onDelta(delta);
+        }).then(() => {
+          settled++;
+          if (winnerName === r.name || settled === runners.length) resolve();
+        }).catch((e) => {
+          if (e && e.name !== 'AbortError') lastErr = e;
+          settled++;
+          if (winnerName === r.name || settled === runners.length) resolve();
+        });
+      });
+    });
+    if (!winnerName && lastErr) throw lastErr;
   }
 
   // Traduction gratuite (même endpoint non-officiel que l'appli mobile) :
