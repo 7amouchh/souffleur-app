@@ -402,7 +402,11 @@
           <div id="entretienFieldsWrap" class="hidden" style="margin-top:12px;">
             <label>Mon CV</label>
             <div class="hint">Base PRIORITAIRE utilisée par le souffleur pour répondre à ta place : expériences, compétences, projets réels. Le souffleur extrapole dessus plutôt que de rester muet s'il manque un détail précis.</div>
-            <textarea id="entretienCv" placeholder="Colle ici ton CV (texte brut)..." style="min-height:140px;"></textarea>
+            <div class="controls">
+              <input type="file" id="entretienCvFileInput" accept=".md,.markdown,.txt" />
+            </div>
+            <div class="hint">Importe ton CV en .md/.txt (remplace le texte ci-dessous), ou colle-le/modifie-le directement.</div>
+            <textarea id="entretienCv" placeholder="Colle ici ton CV (texte brut ou markdown)..." style="min-height:140px;"></textarea>
             <label style="margin-top:10px;">Fiche de poste</label>
             <textarea id="entretienJobDesc" placeholder="Colle ici l'offre / la fiche de poste visée..." style="min-height:100px;"></textarea>
           </div>
@@ -730,6 +734,7 @@
   const standardListWrap = $('standardListWrap');
   const entretienFieldsWrap = $('entretienFieldsWrap');
   const entretienCvEl = $('entretienCv');
+  const entretienCvFileInput = $('entretienCvFileInput');
   const entretienJobDescEl = $('entretienJobDesc');
   const standardDiscussionCardsEl = $('standardDiscussionCards');
   const newStandardDiscussionInput = $('newStandardDiscussionInput');
@@ -2192,6 +2197,20 @@
     cardEntretien.classList.remove('selected');
     showStep();
   });
+  // Import du CV en .md/.txt : remplace le contenu du textarea (un seul
+  // CV à la fois a du sens ici) et sauvegarde directement.
+  entretienCvFileInput.addEventListener('change', async () => {
+    const file = entretienCvFileInput.files[0];
+    if (!file) return;
+    try {
+      entretienCvEl.value = await file.text();
+      saveConfig();
+    } catch (e) {
+      alert('Impossible de lire ce fichier.');
+    }
+    entretienCvFileInput.value = '';
+  });
+
   cardEntretien.addEventListener('click', () => {
     meetingType = 'entretien';
     cardEntretien.classList.add('selected');
