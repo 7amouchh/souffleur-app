@@ -250,6 +250,13 @@
   @keyframes toastIn { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
   .toast-card .q { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
   .toast-card .controls { margin-top: 8px; }
+  .sources-row { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .source-chip { font-size: 11px; padding: 3px 8px; }
+  .source-text {
+    margin-top: 6px; font-size: 12px; white-space: pre-wrap;
+    background: var(--input-bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; max-height: 220px; overflow-y: auto;
+  }
   .cards { display: flex; gap: 10px; flex-wrap: wrap; }
   #discussionCards .card { flex: 1 1 220px; cursor: pointer; }
   .card {
@@ -1696,6 +1703,65 @@
     return parts.join('\n\n');
   }
 
+  // Base de connaissances « sourçable » : uniquement les parties qui
+  // ressemblent à une vraie base (glossaire + base perso + base Drive en
+  // Daijour, base de la discussion en Standard) — pas l'historique ni les
+  // notes de préparation, qui ne sont pas découpés en sections « ## Titre ».
+  function sourceKbText() {
+    if (meetingType === 'daijour') {
+      const parts = [];
+      if (customKb.trim()) parts.push(customKb.trim());
+      if (driveKbText.trim()) parts.push(driveKbText.trim());
+      if (glossary.length) parts.push('## Glossaire personnel\n\n' + glossaryToText(glossary));
+      return parts.join('\n\n');
+    }
+    if (meetingType === 'standard') {
+      return (standardKb[selectedStandardDiscussion] || '').trim();
+    }
+    return '';
+  }
+  // Reprend exactement la logique de l'app mobile (relevantSectionTitles /
+  // sectionFullText) : découpe la base par titres « ## » et ne garde que les
+  // sections qui ont des mots en commun avec la question — affichées comme
+  // "sources" sous la réponse du souffleur, pour pouvoir dire d'où vient
+  // l'info (et voir le texte complet de la section d'un clic).
+  const SECTION_SPLIT_RE = /\n(?=## |\\#\\# )/;
+  function cleanSectionTitle(line) {
+    return line.replace(/^(?:\\#|#)+\s*/, '').trim();
+  }
+  function relevantSectionTitles(kb, question, max) {
+    max = max || 3;
+    const words = Array.from(new Set((question.toLowerCase().match(/[a-zà-ÿ0-9]+/g) || []).filter((w) => w.length > 3)));
+    if (!words.length) return [];
+    const sections = kb.split(SECTION_SPLIT_RE);
+    const scored = [];
+    sections.forEach((sec) => {
+      const l = sec.toLowerCase();
+      const score = words.filter((w) => l.includes(w)).length;
+      if (score <= 0) return;
+      const titleLine = sec.replace(/^\s+/, '').split('\n')[0];
+      const title = cleanSectionTitle(titleLine);
+      if (!title) return;
+      scored.push([title, score]);
+    });
+    scored.sort((a, b) => b[1] - a[1]);
+    const out = [];
+    for (const [title] of scored) {
+      if (out.includes(title)) continue;
+      out.push(title);
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+  function sectionFullText(kb, title) {
+    const sections = kb.split(SECTION_SPLIT_RE);
+    for (const sec of sections) {
+      const titleLine = sec.replace(/^\s+/, '').split('\n')[0];
+      if (cleanSectionTitle(titleLine) === title) return sec.trim();
+    }
+    return null;
+  }
+
   // ---------------- Synchronisation Google Drive ----------------
   // Réutilise exactement le même protocole (passerelle Apps Script GET,
   // chunks, token) que l'appli mobile, pour pouvoir pointer vers le même
@@ -2783,11 +2849,17 @@
         if (answer) {
           const { short, long } = splitShortLong(answer);
           const uncertain = short.length < 20 || UNCERTAIN_RE.test(short);
+          const kbText = sourceKbText();
+          const sources = kbText ? relevantSectionTitles(kbText, trigger) : [];
           answerEl.innerHTML =
             '<div class="a-short">' + escapeHtml(short) + (uncertain ? ' <span class="badge warn">incertain</span>' : '') + '</div>' +
             (long
               ? '<button class="secondary small" data-act="toggle-detail" type="button" style="margin-top:6px;">Voir plus de détails</button>' +
                 '<div class="a-long hidden">' + escapeHtml(long) + '</div>'
+              : '') +
+            (sources.length
+              ? '<div class="sources-row">' + sources.map((s, i) => '<button class="secondary small source-chip" type="button" data-src-i="' + i + '">📄 ' + escapeHtml(s) + '</button>').join('') + '</div>' +
+                '<div class="source-text hidden"></div>'
               : '');
           const toggleBtn = answerEl.querySelector('[data-act="toggle-detail"]');
           if (toggleBtn) {
@@ -2795,6 +2867,22 @@
               const longEl = answerEl.querySelector('.a-long');
               const nowHidden = longEl.classList.toggle('hidden');
               toggleBtn.textContent = nowHidden ? 'Voir plus de détails' : 'Voir moins';
+            });
+          }
+          if (sources.length) {
+            const sourceTextEl = answerEl.querySelector('.source-text');
+            answerEl.querySelectorAll('.source-chip').forEach((btn, i) => {
+              btn.addEventListener('click', () => {
+                const title = sources[i];
+                if (sourceTextEl.dataset.open === title) {
+                  sourceTextEl.classList.add('hidden');
+                  sourceTextEl.dataset.open = '';
+                  return;
+                }
+                sourceTextEl.textContent = sectionFullText(kbText, title) || 'Source introuvable.';
+                sourceTextEl.classList.remove('hidden');
+                sourceTextEl.dataset.open = title;
+              });
             });
           }
           pushQaHistory(trigger, short + (long ? '\n' + long : ''));
