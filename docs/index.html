@@ -538,11 +538,12 @@
         </div>
       </div>
       <div class="panel">
-        <h2>Résumé</h2>
+        <h2>Récap (IA)</h2>
+        <div class="hint">Généré automatiquement à l'ouverture de cet écran : décisions, actions (ajoutées ci-dessous), questions restées ouvertes.</div>
         <div class="controls">
-          <button class="secondary small" id="genSummaryBtn">Générer un résumé (IA)</button>
+          <button class="secondary small" id="genSummaryBtn">Générer le récap (IA)</button>
         </div>
-        <textarea id="summaryText" style="min-height:120px; margin-top:8px;" placeholder="Résumé de la réunion..."></textarea>
+        <textarea id="summaryText" style="min-height:160px; margin-top:8px;" placeholder="Récap de la réunion (décisions / actions / questions)..."></textarea>
       </div>
       <div class="panel">
         <h2>Actions à faire</h2>
@@ -3499,6 +3500,11 @@
     }
 
     finalizeView.classList.remove('hidden');
+
+    // Recap auto : décisions / actions / questions générées tout de suite,
+    // sans attendre un clic — on ne bloque pas sur son résultat (await
+    // volontairement absent) pour ne pas retarder l'affichage de l'écran.
+    generateRecap();
   }
 
   autoCorrectBtn.addEventListener('click', async () => {
@@ -3596,23 +3602,54 @@
     setTimeout(() => { copyForClaudeBtn.textContent = '📋 Copier pour Claude'; }, 2000);
   });
 
-  genSummaryBtn.addEventListener('click', async () => {
+  // Extrait les lignes de la section "## Actions" d'un récap généré par
+  // l'IA, pour les ajouter automatiquement à la liste "Actions à faire"
+  // (sans doublon) au lieu de laisser Mohamed les ressaisir à la main.
+  function parseRecapActions(text) {
+    const m = text.match(/##\s*Actions\s*\n([\s\S]*?)(?=\n##|$)/i);
+    if (!m) return [];
+    return m[1].split('\n')
+      .map((l) => l.replace(/^[\s*-]+/, '').trim())
+      .filter((l) => l && !/^aucune/i.test(l));
+  }
+
+  // Recap auto de réunion : décisions / actions / questions ouvertes, en un
+  // seul appel IA structuré (remplace le simple "résumé en 4-6 phrases" par
+  // quelque chose de directement exploitable). Appelée automatiquement à
+  // l'ouverture de l'écran de relecture (openFinalize), et ré-utilisable à
+  // la main via le bouton si Mohamed veut régénérer après correction.
+  async function generateRecap() {
     const groqKey = groqKeyEl.value.trim();
     const geminiKey = geminiKeyEl.value.trim();
+    if (!groqKey && !geminiKey) return;
     const source = (correctionOk && correctedTextEl.value.trim()) ||
       finalizedLines.map((l) => labelFor(l.speakerKey) + ': ' + l.text).join('\n');
-    const prompt = 'Résume cette réunion en 4-6 phrases maximum, clair et factuel :\n\n' + source;
+    if (!source.trim()) return;
+    const prompt = 'Voici la transcription d\'une réunion. Fais-en un récapitulatif structuré, en français, ' +
+      'au format EXACT suivant (rien avant, rien après, une puce "- " par ligne, "- Aucune." si une section est vide) :\n' +
+      '## Décisions\n- ...\n## Actions\n- ...\n## Questions ouvertes\n- ...\n\n' +
+      'Transcription :\n' + source;
     genSummaryBtn.disabled = true;
     genSummaryBtn.textContent = 'Génération...';
     try {
       const answer = await askAI(groqKey, geminiKey, prompt);
-      summaryTextEl.value = answer || 'Pas de clé Groq/Gemini renseignée.';
+      if (answer) {
+        summaryTextEl.value = answer.trim();
+        const extracted = parseRecapActions(answer);
+        if (extracted.length) {
+          extracted.forEach((t) => { if (!actions.some((a) => a.text === t)) actions.push({ text: t, done: false }); });
+          renderActions();
+        }
+      } else {
+        summaryTextEl.value = 'Pas de clé Groq/Gemini renseignée.';
+      }
     } catch (e) {
       summaryTextEl.value = 'Erreur : ' + e.message;
     }
     genSummaryBtn.disabled = false;
-    genSummaryBtn.textContent = 'Générer un résumé (IA)';
-  });
+    genSummaryBtn.textContent = 'Générer le récap (IA)';
+  }
+  genSummaryBtn.addEventListener('click', generateRecap);
 
   function renderActions() {
     actionsListEl.innerHTML = '';
