@@ -2676,36 +2676,38 @@
     return finalizedLines.slice(i).map((l) => l.text).join(' ').trim();
   }
 
-  const QUESTION_STARTERS = /^(est[- ]ce que|qu['\s]?est[- ]ce que|qu['\s]?est[- ]ce qui|pourquoi|comment|quand|qui est[- ]ce|combien|où est|où se|peux[- ]tu|pouvez[- ]vous|penses[- ]tu|pensez[- ]vous|qu'en (penses|pensez)|is it|do you|does|did you|can you|could you|would you|will you|are you|what|why|how|when|who|where|which)\b/i;
+  // Reprend exactement la logique de l'app mobile (lib/main.dart) : des
+  // mots interrogatifs/phrases d'adressage en "contains" (n'importe où dans
+  // la phrase), pas ancrés en tout début de phrase comme avant ici — sinon
+  // "Mohamed, qu'est-ce que tu en penses ?" ne matchait pas puisque le
+  // prénom précède le mot interrogatif.
+  const QUESTION_WORDS = ['what', 'why', 'how', 'when', 'where', 'who', 'which', 'is it', 'is there', 'are there', 'do we', 'does', 'can we', 'should we', 'quoi', 'pourquoi', 'comment', 'quand', 'où', 'qui', 'quel', 'quelle', 'combien', 'est-ce', "c'est quoi", 'on peut', 'faut-il'];
   function looksLikeQuestion(text) {
-    const t = text.trim();
-    if (!t) return false;
-    if (/\?\s*$/.test(t)) return true;
-    return QUESTION_STARTERS.test(t);
+    const x = text.trim().toLowerCase();
+    if (!x) return false;
+    if (x.includes('?')) return true;
+    return QUESTION_WORDS.some((w) => x.startsWith(w) || x.includes(' ' + w + ' '));
   }
-  // "Est-ce qu'on me parle ?" : heuristique simple (pas de vraie détection
-  // d'adressage) — une question posée par un autre intervenant, avec une
-  // marque de 2e personne (tu/toi/vous...), est considérée comme adressée
-  // à l'utilisateur SEULEMENT s'il n'y a qu'un seul autre intervenant connu
-  // (sinon on ne peut pas savoir à qui elle s'adresse, donc on ne flague
-  // pas plutôt que de se tromper).
-  const SECOND_PERSON_RE = /\b(tu |t'|toi\b|ton |ta |tes |vous |votre |vos )/i;
+  // Phrases qui montrent qu'on s'adresse à toi (même liste que l'app
+  // mobile : _toMe), + tes prénoms (même liste que l'app mobile : _myNames,
+  // complétée par le champ "Mon prénom" des Réglages si rempli). Contrairement
+  // à l'ancienne version ici, pas de restriction sur le nombre d'autres
+  // intervenants connus : l'app mobile ne l'a pas non plus.
+  const TO_ME_PHRASES = ['what do you think', 'do you know', 'do you have', 'can you', 'could you', 'would you', 'are you', 'did you', 'have you', 'will you', 'your view', 'your opinion', 'your team', 'tell us', 'any idea', "qu'en penses-tu", "qu'en pensez-vous", 'tu peux', 'peux-tu', 'pouvez-vous', 'vous pouvez', 'est-ce que tu', 'est-ce que vous', 'tu as', 'vous avez', 'tu sais', 'vous savez', 'ton avis', 'votre avis', 'tu en penses'];
+  const DEFAULT_MY_NAMES = ['mohamed', 'mohammed', 'mohamad', 'mohammad', 'muhammad', 'momo'];
+  function myNameVariants() {
+    const custom = (myNameInput.value || '').trim().toLowerCase();
+    return custom ? [custom, ...DEFAULT_MY_NAMES] : DEFAULT_MY_NAMES;
+  }
+  function mentionsMyName(text) {
+    const x = ' ' + text.toLowerCase() + ' ';
+    return myNameVariants().some((n) => x.includes(n));
+  }
   function looksAddressedToMe(text, speakerKey) {
     if (speakerKey === 'me') return false;
-    const otherSpeakers = new Set([...seenSpeakers].filter((k) => k !== 'me'));
-    if (otherSpeakers.size !== 1) return false;
-    return SECOND_PERSON_RE.test(text);
-  }
-  // Un autre intervenant qui prononce ton prénom : contrairement à
-  // looksAddressedToMe (qui exige "tu"/"vous" ET un seul autre intervenant
-  // connu), ça marche même à plusieurs, et même si la phrase ne ressemble
-  // pas à une question au sens de looksLikeQuestion (ex: "Mohamed, qu'est-ce
-  // que tu en penses ?" commence par le prénom, pas par un mot interrogatif,
-  // donc looksLikeQuestion seul le raterait s'il manque le point d'interrogation).
-  function mentionsMyName(text) {
-    const name = (myNameInput.value || '').trim();
-    if (!name) return false;
-    return text.toLowerCase().includes(name.toLowerCase());
+    const x = ' ' + text.toLowerCase() + ' ';
+    if (mentionsMyName(text)) return true;
+    return TO_ME_PHRASES.some((p) => x.includes(p));
   }
 
   // ---------------- Mémoire inter-réunions du souffleur ----------------
