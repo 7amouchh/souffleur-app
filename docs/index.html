@@ -519,14 +519,25 @@
         </div>
         <div class="souffleur-panel" id="souffleurPanel">
           <h2>🗣️ Souffleur <span id="souffleurBadge" class="badge hidden">0</span></h2>
-          <details id="pitchDetails" class="hidden" open style="margin-bottom:10px;">
-            <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🗣️ Mon pitch (clique pour replier)</summary>
-            <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; margin-top:6px; padding:10px; background:var(--item-bg); border-radius:10px;"></div>
+
+          <!-- Tout ce qui est spécifique au type Entretien est regroupé ici,
+               dans UN SEUL bloc repliable, montré/caché d'un coup (au lieu
+               de plusieurs éléments cachés séparément) — pour une interface
+               homogène avec Standard/Daijour, qui n'ont pas ce bloc. -->
+          <details id="entretienToolsDetails" class="hidden" open style="margin-bottom:10px;">
+            <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🎯 Outils Entretien</summary>
+            <div style="margin-top:8px;">
+              <details id="pitchDetails" class="hidden" open style="margin-bottom:8px;">
+                <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🗣️ Mon pitch (clique pour replier)</summary>
+                <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; margin-top:6px; padding:10px; background:var(--item-bg); border-radius:10px; color:var(--item-text);"></div>
+              </details>
+              <div class="controls" style="margin-bottom:8px;">
+                <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">❓ Questions à poser au recruteur</button>
+              </div>
+              <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
+            </div>
           </details>
-          <div class="controls hidden" id="liveRecruiterQuestionsControls" style="margin-bottom:8px;">
-            <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">❓ Entretien bientôt fini : questions à poser</button>
-          </div>
-          <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
+
           <div class="controls" style="margin-bottom:8px;">
             <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
             <button id="answerLastBtn" class="secondary small" type="button">⏪ Répondre au dernier passage</button>
@@ -779,7 +790,7 @@
   const practiceQuestionsListEl = $('practiceQuestionsList');
   const pitchDetailsEl = $('pitchDetails');
   const pitchTextEl = $('pitchText');
-  const liveRecruiterQuestionsControlsEl = $('liveRecruiterQuestionsControls');
+  const entretienToolsDetailsEl = $('entretienToolsDetails');
   const liveRecruiterQuestionsBtn = $('liveRecruiterQuestionsBtn');
   const liveRecruiterQuestionsListEl = $('liveRecruiterQuestionsList');
   const recruiterQuestionsPanelEl = $('recruiterQuestionsPanel');
@@ -2472,9 +2483,13 @@
     mentionedGlossaryTerms = [];
     startMeetingClock();
     renderDashboardGlossary();
-    // Pitch affiché en grand sur l'écran de réunion (type Entretien
-    // uniquement) : pour le lire directement à l'écran sans le retenir
-    // par cœur, "les yeux que devant l'écran".
+    // Bloc "Outils Entretien" : un seul show/hide pour tout le groupe (pitch
+    // + questions à poser), pour une interface homogène avec Standard/
+    // Daijour qui n'ont simplement pas ce bloc du tout.
+    entretienToolsDetailsEl.classList.toggle('hidden', meetingType !== 'entretien');
+    // Pitch affiché en grand (pour le lire directement à l'écran sans le
+    // retenir par cœur, "les yeux que devant l'écran") seulement s'il y en
+    // a un ; sinon on ne montre même pas ce sous-bloc.
     const pitch = entretienPitchEl.value.trim();
     if (meetingType === 'entretien' && pitch) {
       pitchTextEl.textContent = pitch;
@@ -2485,7 +2500,6 @@
     // Bouton "questions à poser" disponible pendant tout l'entretien (pas
     // besoin d'arrêter l'enregistrement pour les voir) : c'est Mohamed qui
     // décide du bon moment en cliquant, pas une détection automatique.
-    liveRecruiterQuestionsControlsEl.classList.toggle('hidden', meetingType !== 'entretien');
     liveRecruiterQuestionsListEl.classList.add('hidden');
     const briefingNotes = contextEl.value.trim();
     if (briefingNotes) {
@@ -3057,6 +3071,12 @@
       // de lire la réponse, sur la fiabilité de ce que dit le souffleur.
       card.classList.add((sources.length && !uncertain) ? 'conf-high' : 'conf-low');
       shortElRef.innerHTML = escapeHtml(shortText) + (uncertain ? ' <span class="badge warn">incertain</span>' : '');
+      if (meetingType === 'entretien') {
+        const trapTip = detectTrapTip(trigger);
+        if (trapTip) {
+          answerEl.insertAdjacentHTML('beforeend', '<div class="hint" style="margin-top:4px;">⚠️ Question piège — ' + escapeHtml(trapTip) + '</div>');
+        }
+      }
 
       let longLoaded = false;
       answerEl.insertAdjacentHTML('beforeend',
@@ -3161,6 +3181,23 @@
   const BEHAVIORAL_RE = /\b(parlez-moi d'une fois|racontez-moi une fois|donnez-moi un exemple|un exemple o[uù]|d[ée]crivez une situation|comment avez-vous g[ée]r[ée]|comment as-tu g[ée]r[ée]|tell me about a time|give me an example|describe a situation|how did you handle)\b/i;
   function isBehavioralQuestion(text) {
     return BEHAVIORAL_RE.test(text);
+  }
+
+  // Détection de questions "pièges" classiques en entretien, avec un
+  // conseil de formulation statique (pas d'appel IA en plus — juste une
+  // table de correspondance) affiché en plus de la réponse générée.
+  const TRAP_QUESTIONS = [
+    { re: /plus grand(e)? (d[ée]faut|faiblesse)|biggest weakness/i, tip: 'Reste honnête mais tourne-la vers une amélioration déjà en cours ("je travaillais sur X, j\'ai mis en place Y pour progresser").' },
+    { re: /pourquoi (devrions-nous|devrais-je|on devrait) vous (embaucher|recruter)|why should we hire you/i, tip: 'Relie 2-3 points précis du CV aux besoins de la fiche de poste, évite les généralités.' },
+    { re: /pourquoi (avez-vous|as-tu) quitt[ée]|why did you leave/i, tip: 'Reste factuel et positif sur l\'ancien poste, pas de critique de l\'ex-employeur.' },
+    { re: /o[uù] (vous |te )?voyez-vous dans \d+ ans|where do you see yourself/i, tip: 'Montre une progression cohérente avec CE poste précis, pas un projet totalement différent.' },
+    { re: /pr[ée]tentions? salariale|salaire souhait|expected salary|salary expectations/i, tip: 'Donne une fourchette réaliste, sans te braquer, en laissant la porte ouverte à la négociation.' },
+    { re: /parlez-moi d'un [ée]chec|tell me about a failure|describe a failure/i, tip: 'Choisis un vrai échec mais mets l\'accent sur ce que tu as appris et changé depuis.' },
+    { re: /pourquoi (ce trou|ce gap|cette p[ée]riode) (dans votre|dans ton) (cv|parcours)|gap in your (cv|resume)/i, tip: 'Explique brièvement et factuellement, puis enchaîne vite sur ce que ça t\'a apporté.' },
+  ];
+  function detectTrapTip(text) {
+    const hit = TRAP_QUESTIONS.find((t) => t.re.test(text));
+    return hit ? hit.tip : null;
   }
 
   // Prompt pour la réponse COURTE, streamée en direct par le modèle le plus
