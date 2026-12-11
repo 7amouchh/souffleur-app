@@ -581,6 +581,13 @@
         </div>
       </div>
       <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement.</div>
+      <div class="row">
+        <div>
+          <label>Mon prénom (comment on t'appelle en réunion)</label>
+          <input type="text" id="myNameInput" placeholder="ex: Mohamed" />
+        </div>
+      </div>
+      <div class="hint">Sert à détecter qu'on s'adresse à toi par ton prénom (même sans "tu"/"vous", et même avec plusieurs autres intervenants) pour déclencher directement une suggestion du souffleur.</div>
     </div>
 
     <div class="panel" id="lfsPanel">
@@ -684,6 +691,7 @@
   const groqKeyEl = $('groqKey');
   const geminiKeyEl = $('geminiKey');
   const contextEl = $('context');
+  const myNameInput = $('myNameInput');
   const topicInput = $('topicInput');
   const topicListWrap = $('topicListWrap');
   const subjectHistoryWrap = $('subjectHistoryWrap');
@@ -1256,6 +1264,7 @@
         groqKeyEl.value = cfg.groq || '';
         geminiKeyEl.value = cfg.gemini || '';
         contextEl.value = cfg.context || '';
+        myNameInput.value = cfg.myName || '';
         translateEnabledEl.checked = !!cfg.translateEnabled;
         translateEnabledLiveEl.checked = !!cfg.translateEnabled;
         driveUrlEl.value = cfg.driveUrl || '';
@@ -1306,13 +1315,14 @@
         groq: groqKeyEl.value,
         gemini: geminiKeyEl.value,
         context: contextEl.value,
+        myName: myNameInput.value,
         translateEnabled: translateEnabledEl.checked,
         driveUrl: driveUrlEl.value,
         driveToken: driveTokenEl.value,
       }));
     } catch (e) { /* ignore */ }
   }
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, translateEnabledEl, driveUrlEl, driveTokenEl]
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, myNameInput, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   // Les deux cases "traduire en direct" (Réglages + vue live) pilotent le même réglage.
   translateEnabledEl.addEventListener('change', () => { translateEnabledLiveEl.checked = translateEnabledEl.checked; });
@@ -2626,8 +2636,10 @@
       return;
     }
 
-    if (looksLikeQuestion(text.trim())) {
-      maybeSuggest(text.trim(), 'Question détectée', false, false, looksAddressedToMe(text.trim(), speakerKey));
+    const namedMe = speakerKey !== 'me' && mentionsMyName(text);
+    if (looksLikeQuestion(text.trim()) || namedMe) {
+      const addressed = namedMe || looksAddressedToMe(text.trim(), speakerKey);
+      maybeSuggest(text.trim(), 'Question détectée', false, false, addressed);
     } else {
       const matched = triggerKeywords.find((kw) => kw && text.toLowerCase().includes(kw.toLowerCase()));
       if (matched) maybeSuggest(text.trim(), 'Mot-clé "' + matched + '"', true);
@@ -2683,6 +2695,17 @@
     const otherSpeakers = new Set([...seenSpeakers].filter((k) => k !== 'me'));
     if (otherSpeakers.size !== 1) return false;
     return SECOND_PERSON_RE.test(text);
+  }
+  // Un autre intervenant qui prononce ton prénom : contrairement à
+  // looksAddressedToMe (qui exige "tu"/"vous" ET un seul autre intervenant
+  // connu), ça marche même à plusieurs, et même si la phrase ne ressemble
+  // pas à une question au sens de looksLikeQuestion (ex: "Mohamed, qu'est-ce
+  // que tu en penses ?" commence par le prénom, pas par un mot interrogatif,
+  // donc looksLikeQuestion seul le raterait s'il manque le point d'interrogation).
+  function mentionsMyName(text) {
+    const name = (myNameInput.value || '').trim();
+    if (!name) return false;
+    return text.toLowerCase().includes(name.toLowerCase());
   }
 
   // ---------------- Mémoire inter-réunions du souffleur ----------------
