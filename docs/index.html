@@ -399,25 +399,43 @@
             <div id="standardHistoryList"></div>
           </div>
 
-          <div id="entretienFieldsWrap" class="hidden" style="margin-top:12px;">
-            <label>Mon CV</label>
-            <div class="hint">Base PRIORITAIRE utilisée par le souffleur pour répondre à ta place : expériences, compétences, projets réels. Le souffleur extrapole dessus plutôt que de rester muet s'il manque un détail précis.</div>
-            <div class="controls">
-              <input type="file" id="entretienCvFileInput" accept=".md,.markdown,.txt" />
-            </div>
-            <div class="hint">Importe ton CV en .md/.txt (remplace le texte ci-dessous), ou colle-le/modifie-le directement.</div>
-            <textarea id="entretienCv" placeholder="Colle ici ton CV (texte brut ou markdown)..." style="min-height:140px;"></textarea>
-            <label style="margin-top:10px;">Fiche de poste</label>
-            <textarea id="entretienJobDesc" placeholder="Colle ici l'offre / la fiche de poste visée..." style="min-height:100px;"></textarea>
-            <label style="margin-top:10px;">Points à mettre en avant (optionnel)</label>
-            <div class="hint">3-4 compétences/projets que tu veux absolument faire ressortir pendant l'entretien — le souffleur essaie de les glisser naturellement quand c'est pertinent.</div>
-            <textarea id="entretienGoals" placeholder="Ex : expérience Data Architect SNCF, certification DP-600, leadership technique..." style="min-height:70px;"></textarea>
-          </div>
         </div>
         <label>Sujet / titre</label>
         <input type="text" id="topicInput" placeholder="Ex : Point archi du jeudi" />
         <label>Notes de préparation / contexte (optionnel)</label>
         <textarea id="context" placeholder="Colle ici ce que tu as préparé pour cette réunion : sujets, chiffres clés, points d'attention..."></textarea>
+        </details>
+      </div>
+
+      <div class="panel hidden" id="stepEntretien">
+        <details open>
+        <summary class="section-summary">Entretien : CV, fiche de poste &amp; pitch</summary>
+
+        <label>Mon CV</label>
+        <div class="hint">Base PRIORITAIRE utilisée par le souffleur pour répondre à ta place : expériences, compétences, projets réels. Le souffleur extrapole dessus plutôt que de rester muet s'il manque un détail précis.</div>
+        <div class="controls">
+          <input type="file" id="entretienCvFileInput" accept=".md,.markdown,.txt" />
+        </div>
+        <div class="hint">Importe ton CV en .md/.txt (remplace le texte ci-dessous), ou colle-le/modifie-le directement.</div>
+        <textarea id="entretienCv" placeholder="Colle ici ton CV (texte brut ou markdown)..." style="min-height:140px;"></textarea>
+
+        <label style="margin-top:14px;">Fiche de poste</label>
+        <textarea id="entretienJobDesc" placeholder="Colle ici l'offre / la fiche de poste visée..." style="min-height:100px;"></textarea>
+
+        <label style="margin-top:14px;">Points à mettre en avant (optionnel)</label>
+        <div class="hint">3-4 compétences/projets que tu veux absolument faire ressortir — le souffleur les glisse naturellement quand c'est pertinent.</div>
+        <textarea id="entretienGoals" placeholder="Ex : expérience Data Architect SNCF, certification DP-600, leadership technique..." style="min-height:70px;"></textarea>
+
+        <label style="margin-top:14px;">Mon pitch (optionnel)</label>
+        <div class="hint">Colle ici ta présentation ("parlez-moi de vous") — affichée en grand sur l'écran de réunion, pour la lire directement à l'écran sans avoir à la retenir par cœur.</div>
+        <textarea id="entretienPitch" placeholder="Colle ici ton pitch / ta présentation..." style="min-height:100px;"></textarea>
+
+        <div class="controls" style="margin-top:14px;">
+          <button class="secondary small" id="genPracticeQuestionsBtn" type="button">🎯 Générer des questions probables (IA)</button>
+        </div>
+        <div class="hint">À partir du CV + de la fiche de poste — pour t'entraîner à voix haute avant le vrai entretien.</div>
+        <div id="practiceQuestionsList" class="hidden" style="margin-top:8px;"></div>
+
         </details>
       </div>
 
@@ -501,6 +519,10 @@
         </div>
         <div class="souffleur-panel" id="souffleurPanel">
           <h2>🗣️ Souffleur <span id="souffleurBadge" class="badge hidden">0</span></h2>
+          <details id="pitchDetails" class="hidden" open style="margin-bottom:10px;">
+            <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🗣️ Mon pitch (clique pour replier)</summary>
+            <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; margin-top:6px; padding:10px; background:var(--item-bg); border-radius:10px;"></div>
+          </details>
           <div class="controls" style="margin-bottom:8px;">
             <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
             <button id="answerLastBtn" class="secondary small" type="button">⏪ Répondre au dernier passage</button>
@@ -551,6 +573,14 @@
           <button class="secondary small" id="genSummaryBtn">Générer le récap (IA)</button>
         </div>
         <textarea id="summaryText" style="min-height:160px; margin-top:8px;" placeholder="Récap de la réunion (décisions / actions / questions)..."></textarea>
+      </div>
+      <div class="panel hidden" id="recruiterQuestionsPanel">
+        <h2>Questions à poser au recruteur</h2>
+        <div class="hint">Générées automatiquement à l'ouverture de cet écran, à partir de la fiche de poste (et de ce qui n'a pas déjà été abordé pendant l'entretien).</div>
+        <div class="controls">
+          <button class="secondary small" id="genRecruiterQuestionsBtn" type="button">Régénérer (IA)</button>
+        </div>
+        <div id="recruiterQuestionsList" style="margin-top:8px;"></div>
       </div>
       <div class="panel">
         <h2>Actions à faire</h2>
@@ -735,11 +765,19 @@
   const addDiscussionBtn = $('addDiscussionBtn');
   const resetDiscussionsBtn = $('resetDiscussionsBtn');
   const standardListWrap = $('standardListWrap');
-  const entretienFieldsWrap = $('entretienFieldsWrap');
   const entretienCvEl = $('entretienCv');
   const entretienCvFileInput = $('entretienCvFileInput');
   const entretienJobDescEl = $('entretienJobDesc');
   const entretienGoalsEl = $('entretienGoals');
+  const entretienPitchEl = $('entretienPitch');
+  const stepEntretienEl = $('stepEntretien');
+  const genPracticeQuestionsBtn = $('genPracticeQuestionsBtn');
+  const practiceQuestionsListEl = $('practiceQuestionsList');
+  const pitchDetailsEl = $('pitchDetails');
+  const pitchTextEl = $('pitchText');
+  const recruiterQuestionsPanelEl = $('recruiterQuestionsPanel');
+  const genRecruiterQuestionsBtn = $('genRecruiterQuestionsBtn');
+  const recruiterQuestionsListEl = $('recruiterQuestionsList');
   const standardDiscussionCardsEl = $('standardDiscussionCards');
   const newStandardDiscussionInput = $('newStandardDiscussionInput');
   const addStandardDiscussionBtn = $('addStandardDiscussionBtn');
@@ -1305,6 +1343,7 @@
         entretienCvEl.value = cfg.entretienCv || '';
         entretienJobDescEl.value = cfg.entretienJobDesc || '';
         entretienGoalsEl.value = cfg.entretienGoals || '';
+        entretienPitchEl.value = cfg.entretienPitch || '';
         translateEnabledEl.checked = !!cfg.translateEnabled;
         translateEnabledLiveEl.checked = !!cfg.translateEnabled;
         driveUrlEl.value = cfg.driveUrl || '';
@@ -1359,13 +1398,14 @@
         entretienCv: entretienCvEl.value,
         entretienJobDesc: entretienJobDescEl.value,
         entretienGoals: entretienGoalsEl.value,
+        entretienPitch: entretienPitchEl.value,
         translateEnabled: translateEnabledEl.checked,
         driveUrl: driveUrlEl.value,
         driveToken: driveTokenEl.value,
       }));
     } catch (e) { /* ignore */ }
   }
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, translateEnabledEl, driveUrlEl, driveTokenEl]
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   // Les deux cases "traduire en direct" (Réglages + vue live) pilotent le même réglage.
   translateEnabledEl.addEventListener('change', () => { translateEnabledLiveEl.checked = translateEnabledEl.checked; });
@@ -2219,6 +2259,43 @@
     entretienCvFileInput.value = '';
   });
 
+  // Mode entraînement : questions probables générées à partir du CV + de la
+  // fiche de poste, pour s'entraîner à voix haute AVANT le vrai entretien
+  // (un seul appel IA, pas de streaming — c'est de la préparation, pas du
+  // temps réel).
+  genPracticeQuestionsBtn.addEventListener('click', async () => {
+    const groqKey = groqKeyEl.value.trim();
+    const geminiKey = geminiKeyEl.value.trim();
+    const cv = entretienCvEl.value.trim();
+    const jobDesc = entretienJobDescEl.value.trim();
+    if (!cv && !jobDesc) {
+      practiceQuestionsListEl.classList.remove('hidden');
+      practiceQuestionsListEl.innerHTML = '<div class="hint">Renseigne au moins ton CV ou la fiche de poste.</div>';
+      return;
+    }
+    const prompt = 'Voici le CV d\'un candidat et la fiche de poste visée. Propose 6 à 8 questions probables ' +
+      'pour cet entretien (mélange de comportemental et de technique/métier selon le poste), une par ligne, ' +
+      'sans numérotation ni introduction, en français.\n\n' +
+      (cv ? 'CV :\n' + cv + '\n\n' : '') +
+      (jobDesc ? 'Fiche de poste :\n' + jobDesc : '');
+    genPracticeQuestionsBtn.disabled = true;
+    genPracticeQuestionsBtn.textContent = 'Génération...';
+    practiceQuestionsListEl.classList.remove('hidden');
+    practiceQuestionsListEl.innerHTML = '<span class="spinner"></span>';
+    try {
+      const answer = await askAI(groqKey, geminiKey, prompt);
+      const lines = (answer || '').split('\n').map((l) => l.replace(/^[\s*\d.\-]+/, '').trim()).filter(Boolean);
+      practiceQuestionsListEl.innerHTML = lines.length
+        ? '<div class="hint" style="margin-bottom:6px;">Entraîne-toi à voix haute sur ces questions :</div>' +
+          lines.map((q) => '<div class="glossary-term">' + escapeHtml(q) + '</div>').join('')
+        : '<div class="hint">Pas de clé Groq/Gemini renseignée.</div>';
+    } catch (e) {
+      practiceQuestionsListEl.innerHTML = '<div class="hint">Erreur : ' + escapeHtml(e.message) + '</div>';
+    }
+    genPracticeQuestionsBtn.disabled = false;
+    genPracticeQuestionsBtn.textContent = '🎯 Générer des questions probables (IA)';
+  });
+
   cardEntretien.addEventListener('click', () => {
     meetingType = 'entretien';
     cardEntretien.classList.add('selected');
@@ -2238,7 +2315,7 @@
     // Standard (liste + base de connaissance par discussion), avec en plus
     // les champs CV / fiche de poste dédiés.
     standardListWrap.classList.toggle('hidden', meetingType !== 'standard' && meetingType !== 'entretien');
-    entretienFieldsWrap.classList.toggle('hidden', meetingType !== 'entretien');
+    stepEntretienEl.classList.toggle('hidden', meetingType !== 'entretien');
     if (meetingType === 'daijour') renderDiscussionCards();
     if (meetingType === 'standard' || meetingType === 'entretien') { renderStandardDiscussionCards(); refreshStandardDiscussionsFromDrive(); }
   }
@@ -2388,6 +2465,16 @@
     mentionedGlossaryTerms = [];
     startMeetingClock();
     renderDashboardGlossary();
+    // Pitch affiché en grand sur l'écran de réunion (type Entretien
+    // uniquement) : pour le lire directement à l'écran sans le retenir
+    // par cœur, "les yeux que devant l'écran".
+    const pitch = entretienPitchEl.value.trim();
+    if (meetingType === 'entretien' && pitch) {
+      pitchTextEl.textContent = pitch;
+      pitchDetailsEl.classList.remove('hidden');
+    } else {
+      pitchDetailsEl.classList.add('hidden');
+    }
     const briefingNotes = contextEl.value.trim();
     if (briefingNotes) {
       briefingTextEl.textContent = briefingNotes;
@@ -3554,6 +3641,11 @@
     // sans attendre un clic — on ne bloque pas sur son résultat (await
     // volontairement absent) pour ne pas retarder l'affichage de l'écran.
     generateRecap();
+
+    // Questions à poser au recruteur : uniquement pour le type Entretien,
+    // générées elles aussi automatiquement à l'ouverture de cet écran.
+    recruiterQuestionsPanelEl.classList.toggle('hidden', meetingType !== 'entretien');
+    if (meetingType === 'entretien') generateRecruiterQuestions();
   }
 
   autoCorrectBtn.addEventListener('click', async () => {
@@ -3699,6 +3791,39 @@
     genSummaryBtn.textContent = 'Générer le récap (IA)';
   }
   genSummaryBtn.addEventListener('click', generateRecap);
+
+  // Questions à poser au recruteur (type Entretien uniquement) : générées à
+  // partir de la fiche de poste, en évitant de reproposer une question déjà
+  // couverte pendant l'entretien (on donne la transcription comme repère).
+  async function generateRecruiterQuestions() {
+    const groqKey = groqKeyEl.value.trim();
+    const geminiKey = geminiKeyEl.value.trim();
+    if (!groqKey && !geminiKey) return;
+    const jobDesc = entretienJobDescEl.value.trim();
+    if (!jobDesc) {
+      recruiterQuestionsListEl.innerHTML = '<div class="hint">Renseigne la fiche de poste (écran de setup) pour générer des questions.</div>';
+      return;
+    }
+    const transcript = finalizedLines.map((l) => labelFor(l.speakerKey) + ': ' + l.text).join('\n');
+    const prompt = 'Voici la fiche de poste d\'un entretien, et la transcription de l\'entretien qui vient de se terminer.\n' +
+      'Propose 3 questions pertinentes et spécifiques que le candidat peut poser au recruteur maintenant, ' +
+      'en évitant les sujets déjà abordés dans la transcription. Une question par ligne, sans numérotation ni introduction, en français.\n\n' +
+      'Fiche de poste :\n' + jobDesc + '\n\n' +
+      'Transcription de l\'entretien :\n' + (transcript || '(vide)');
+    genRecruiterQuestionsBtn.disabled = true;
+    recruiterQuestionsListEl.innerHTML = '<span class="spinner"></span>';
+    try {
+      const answer = await askAI(groqKey, geminiKey, prompt);
+      const lines = (answer || '').split('\n').map((l) => l.replace(/^[\s*\d.\-]+/, '').trim()).filter(Boolean);
+      recruiterQuestionsListEl.innerHTML = lines.length
+        ? lines.map((q) => '<div class="glossary-term">' + escapeHtml(q) + '</div>').join('')
+        : '<div class="hint">Pas de clé Groq/Gemini renseignée.</div>';
+    } catch (e) {
+      recruiterQuestionsListEl.innerHTML = '<div class="hint">Erreur : ' + escapeHtml(e.message) + '</div>';
+    }
+    genRecruiterQuestionsBtn.disabled = false;
+  }
+  genRecruiterQuestionsBtn.addEventListener('click', generateRecruiterQuestions);
 
   function renderActions() {
     actionsListEl.innerHTML = '';
