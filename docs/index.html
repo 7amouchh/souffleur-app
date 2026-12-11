@@ -215,6 +215,10 @@
     margin-bottom: 10px;
     font-size: 14px;
   }
+  /* Carte colorée selon le niveau de confiance de la réponse (sources
+     trouvées + pas de "je ne sais pas" détecté = confiance haute). */
+  #suggestions .item.conf-high { border-left-color: var(--ok); }
+  #suggestions .item.conf-low { border-left-color: var(--warn); }
   #suggestions .q { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
   #suggestions .a-short { font-weight: 600; }
   #suggestions .a-long { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--souffleur-border); color: var(--item-text); }
@@ -2889,60 +2893,91 @@
     const actionsEl = card.querySelector('.item-actions');
 
     async function generate(extraInstruction) {
-      answerEl.innerHTML = '<span class="spinner"></span>Génération en cours...';
+      answerEl.innerHTML = '<div class="a-short"><span class="spinner"></span></div>';
       actionsEl.classList.add('hidden');
+      card.classList.remove('conf-high', 'conf-low');
+      const shortElRef = answerEl.querySelector('.a-short');
       const context = fullAiContext();
       const groqKey = groqKeyEl.value.trim();
       const geminiKey = geminiKeyEl.value.trim();
-      const prompt = buildPrompt(context, recentText, trigger, detectReplyLanguage(), meetingType) + (extraInstruction || '');
+      const lang = detectReplyLanguage();
+      const shortPrompt = buildShortPrompt(context, recentText, trigger, lang, meetingType) + (extraInstruction || '');
+      let shortText = '';
+      let started = false;
       try {
-        const answer = await askAI(groqKey, geminiKey, prompt);
-        if (answer) {
-          const { short, long } = splitShortLong(answer);
-          const uncertain = short.length < 20 || UNCERTAIN_RE.test(short);
-          const kbText = sourceKbText();
-          const sources = kbText ? relevantSectionTitles(kbText, trigger) : [];
-          answerEl.innerHTML =
-            '<div class="a-short">' + escapeHtml(short) + (uncertain ? ' <span class="badge warn">incertain</span>' : '') + '</div>' +
-            (long
-              ? '<button class="secondary small" data-act="toggle-detail" type="button" style="margin-top:6px;">Voir plus de détails</button>' +
-                '<div class="a-long hidden">' + escapeHtml(long) + '</div>'
-              : '') +
-            (sources.length
-              ? '<div class="sources-row">' + sources.map((s, i) => '<button class="secondary small source-chip" type="button" data-src-i="' + i + '">📄 ' + escapeHtml(s) + '</button>').join('') + '</div>' +
-                '<div class="source-text hidden"></div>'
-              : '');
-          const toggleBtn = answerEl.querySelector('[data-act="toggle-detail"]');
-          if (toggleBtn) {
-            toggleBtn.addEventListener('click', () => {
-              const longEl = answerEl.querySelector('.a-long');
-              const nowHidden = longEl.classList.toggle('hidden');
-              toggleBtn.textContent = nowHidden ? 'Voir plus de détails' : 'Voir moins';
-            });
-          }
-          if (sources.length) {
-            const sourceTextEl = answerEl.querySelector('.source-text');
-            answerEl.querySelectorAll('.source-chip').forEach((btn, i) => {
-              btn.addEventListener('click', () => {
-                const title = sources[i];
-                if (sourceTextEl.dataset.open === title) {
-                  sourceTextEl.classList.add('hidden');
-                  sourceTextEl.dataset.open = '';
-                  return;
-                }
-                sourceTextEl.textContent = sectionFullText(kbText, title) || 'Source introuvable.';
-                sourceTextEl.classList.remove('hidden');
-                sourceTextEl.dataset.open = title;
-              });
-            });
-          }
-          pushQaHistory(trigger, short + (long ? '\n' + long : ''));
-        } else {
-          answerEl.textContent = 'Aucune suggestion (renseigne une clé Groq ou Gemini).';
-        }
+        await raceStream(groqKey, geminiKey, shortPrompt, GROQ_MODEL_FAST, (delta) => {
+          if (!started) { started = true; shortElRef.textContent = ''; }
+          shortText += delta;
+          shortElRef.textContent = shortText;
+        });
       } catch (e) {
         answerEl.textContent = 'Erreur lors de la génération : ' + e.message;
+        actionsEl.classList.remove('hidden');
+        return;
       }
+      shortText = shortText.trim();
+      if (!shortText) {
+        answerEl.textContent = 'Aucune suggestion (renseigne une clé Groq ou Gemini).';
+        actionsEl.classList.remove('hidden');
+        return;
+      }
+      const uncertain = shortText.length < 20 || UNCERTAIN_RE.test(shortText);
+      const kbText = sourceKbText();
+      const sources = kbText ? relevantSectionTitles(kbText, trigger) : [];
+      // Carte colorée selon le niveau de confiance : verte si on a trouvé
+      // des sources dans la base ET que la réponse ne se dit pas elle-même
+      // incertaine, orange sinon — un repère visuel instantané, avant même
+      // de lire la réponse, sur la fiabilité de ce que dit le souffleur.
+      card.classList.add((sources.length && !uncertain) ? 'conf-high' : 'conf-low');
+      shortElRef.innerHTML = escapeHtml(shortText) + (uncertain ? ' <span class="badge warn">incertain</span>' : '');
+
+      let longLoaded = false;
+      answerEl.insertAdjacentHTML('beforeend',
+        '<button class="secondary small" data-act="toggle-detail" type="button" style="margin-top:6px;">Voir plus de détails</button>' +
+        '<div class="a-long hidden"></div>' +
+        (sources.length
+          ? '<div class="sources-row">' + sources.map((s, i) => '<button class="secondary small source-chip" type="button" data-src-i="' + i + '">📄 ' + escapeHtml(s) + '</button>').join('') + '</div>' +
+            '<div class="source-text hidden"></div>'
+          : ''));
+      const toggleBtn = answerEl.querySelector('[data-act="toggle-detail"]');
+      const longEl = answerEl.querySelector('.a-long');
+      toggleBtn.addEventListener('click', async () => {
+        const nowHidden = longEl.classList.toggle('hidden');
+        toggleBtn.textContent = nowHidden ? 'Voir plus de détails' : 'Voir moins';
+        if (nowHidden || longLoaded) return;
+        longLoaded = true;
+        longEl.innerHTML = '<span class="spinner"></span>';
+        const longPrompt = buildLongPrompt(context, recentText, trigger, shortText, lang, meetingType);
+        let acc = '';
+        let longStarted = false;
+        try {
+          await raceStream(groqKey, geminiKey, longPrompt, GROQ_MODEL_DETAIL, (delta) => {
+            if (!longStarted) { longStarted = true; longEl.textContent = ''; }
+            acc += delta;
+            longEl.textContent = acc;
+          });
+          if (!acc.trim()) longEl.textContent = '(pas de détail supplémentaire)';
+        } catch (e) {
+          longEl.textContent = 'Erreur : ' + e.message;
+        }
+      });
+      if (sources.length) {
+        const sourceTextEl = answerEl.querySelector('.source-text');
+        answerEl.querySelectorAll('.source-chip').forEach((btn, i) => {
+          btn.addEventListener('click', () => {
+            const title = sources[i];
+            if (sourceTextEl.dataset.open === title) {
+              sourceTextEl.classList.add('hidden');
+              sourceTextEl.dataset.open = '';
+              return;
+            }
+            sourceTextEl.textContent = sectionFullText(kbText, title) || 'Source introuvable.';
+            sourceTextEl.classList.remove('hidden');
+            sourceTextEl.dataset.open = title;
+          });
+        });
+      }
+      pushQaHistory(trigger, shortText);
       actionsEl.classList.remove('hidden');
     }
 
@@ -2974,43 +3009,59 @@
     return enCount > frCount ? 'en' : 'fr';
   }
 
-  const DETAIL_SEP = '---DETAIL---';
-  function buildPrompt(context, recent, question, replyLang, meetingKind) {
+  // Daijour : réunion de travail interne, factuelle — mieux vaut dire
+  // "je ne sais pas" que raconter n'importe quoi avec assurance.
+  // Standard : il ne faut JAMAIS laisser l'utilisateur silencieux/bloqué —
+  // s'il n'y a rien de solide dans le contexte, autant proposer une réponse
+  // plausible et utile en extrapolant, plutôt que de se dérober.
+  // Entretien : même logique que Standard (jamais silencieux), mais la base
+  // de vérité à privilégier est le CV + la fiche de poste.
+  function groundingInstruction(meetingKind) {
+    if (meetingKind === 'standard') {
+      return '- Même si l\'information exacte n\'est pas dans ce qui précède, propose quand même une réponse plausible et utile (quitte à extrapoler intelligemment à partir du contexte) : il ne doit JAMAIS rester silencieux ou bloqué faute de réponse.\n';
+    }
+    if (meetingKind === 'entretien') {
+      return '- Base-toi EN PRIORITÉ sur le CV et la fiche de poste fournis pour rendre la réponse personnelle et crédible (expériences, compétences, projets réels). S\'il manque un détail précis, extrapole intelligemment à partir du profil plutôt que de rester silencieux : en entretien, il ne doit JAMAIS rester bloqué sans réponse.\n';
+    }
+    return '- Si l\'information nécessaire n\'est PAS dans ce qui précède, dis-le clairement ("je ne sais pas" / "je vérifie et je reviens vers vous") plutôt que d\'inventer une réponse qui a l\'air sûre d\'elle.\n';
+  }
+
+  // Prompt pour la réponse COURTE, streamée en direct par le modèle le plus
+  // rapide (course Groq/Gemini) : la seule chose à dire à l'oral tout de
+  // suite. Séparé du prompt "détail" pour ne générer la version longue que
+  // si l'utilisateur la demande (clic "Voir plus de détails"), et pour
+  // pouvoir streamer un texte simple sans séparateur à parser.
+  function buildShortPrompt(context, recent, question, replyLang, meetingKind) {
     const lang = replyLang || 'fr';
     const langInstruction = lang === 'en'
       ? 'The meeting is in English: reply entirely in English.\n'
       : 'Réponds entièrement en français.\n';
-    // Daijour : réunion de travail interne, factuelle — mieux vaut dire
-    // "je ne sais pas" que raconter n'importe quoi avec assurance.
-    // Standard (ex : entretien) : il ne faut JAMAIS laisser l'utilisateur
-    // silencieux/bloqué — s'il n'y a rien de solide dans le contexte, autant
-    // proposer une réponse plausible et utile en extrapolant, plutôt que de
-    // se dérober.
-    const groundingInstruction = meetingKind === 'standard'
-      ? '- Même si l\'information exacte n\'est pas dans ce qui précède, propose quand même une réponse plausible et utile (quitte à extrapoler intelligemment à partir du contexte) : il ne doit JAMAIS rester silencieux ou bloqué faute de réponse.\n'
-      : '- Si l\'information nécessaire n\'est PAS dans ce qui précède, dis-le clairement ("je ne sais pas" / "je vérifie et je reviens vers vous") plutôt que d\'inventer une réponse qui a l\'air sûre d\'elle.\n';
-    return 'Tu es le souffleur de Mohamed Ayadi, qui est en réunion en direct et a besoin d\'une réponse concrète à dire à l\'oral tout de suite.\n' +
+    return 'Tu es le souffleur de Mohamed Ayadi, qui est en réunion en direct et a besoin d\'une réponse IMMÉDIATE à dire à l\'oral tout de suite.\n' +
       langInstruction +
       (context ? ('Base de connaissances et notes de préparation (appuie-toi EN PRIORITÉ dessus — faits, chiffres, dates, noms) :\n' + context + '\n\n') : '') +
       'Extrait récent de la discussion (pour comprendre le contexte immédiat) :\n' + recent + '\n\n' +
       'Ce qui vient d\'être dit, à traiter : ' + question + '\n\n' +
       'Consignes :\n' +
-      groundingInstruction +
+      groundingInstruction(meetingKind) +
       '- Reste collé à ce qui vient d\'être dit ("Ce qui vient d\'être dit") : ne réponds pas à une autre question que celle-là.\n' +
-      '- Pas de markdown, pas d\'introduction, à la première personne.\n\n' +
-      'Réponds en deux parties, séparées EXACTEMENT par la ligne "' + DETAIL_SEP + '" :\n' +
-      '1) Une réponse courte (1-2 phrases max), concrète, que l\'utilisateur peut dire telle quelle.\n' +
-      '2) Après le séparateur, une version plus détaillée (4-6 phrases) avec plus de contexte/nuances.';
+      '- Pas de markdown, pas d\'introduction, à la première personne.\n' +
+      '- UNE SEULE réponse courte (1-2 phrases max), concrète, que l\'utilisateur peut dire telle quelle. Rien d\'autre, pas de deuxième partie.';
   }
-  // Sépare la réponse de l'IA en {short, long} selon le séparateur demandé
-  // dans le prompt ; si l'IA ne l'a pas respecté, tout va dans "short".
-  function splitShortLong(answer) {
-    const idx = answer.indexOf(DETAIL_SEP);
-    if (idx === -1) return { short: answer.trim(), long: '' };
-    return {
-      short: answer.slice(0, idx).trim(),
-      long: answer.slice(idx + DETAIL_SEP.length).trim(),
-    };
+
+  // Prompt pour la version DÉTAILLÉE, chargée paresseusement (seulement si
+  // l'utilisateur clique "Voir plus de détails"), par le modèle le plus fin.
+  function buildLongPrompt(context, recent, question, shortAnswer, replyLang, meetingKind) {
+    const lang = replyLang || 'fr';
+    const langInstruction = lang === 'en'
+      ? 'Reply entirely in English.\n'
+      : 'Réponds entièrement en français.\n';
+    return 'Tu viens de souffler cette réponse courte à Mohamed Ayadi, en réunion en direct : "' + shortAnswer + '"\n' +
+      langInstruction +
+      (context ? ('Base de connaissances et notes de préparation :\n' + context + '\n\n') : '') +
+      'Ce qui vient d\'être dit : ' + question + '\n\n' +
+      'Développe maintenant une version plus détaillée (4-6 phrases), avec plus de contexte/nuances, cohérente avec la réponse courte ci-dessus (ne te contredis pas).\n' +
+      groundingInstruction(meetingKind) +
+      '- Pas de markdown, pas d\'introduction, à la première personne.';
   }
 
   // ---------------- "Points abordés" / "Questions à poser" (résumé en direct) ----------------
