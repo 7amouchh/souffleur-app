@@ -224,6 +224,12 @@
   #suggestions .a-long { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--souffleur-border); color: var(--item-text); }
   .controls { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
   .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .entretien-phase-steps { display: flex; gap: 4px; }
+  .entretien-phase-steps .phase-pill {
+    flex: 1; text-align: center; padding: 4px 2px; border-radius: 999px;
+    background: var(--input-bg); color: var(--muted); font-size: 10px;
+  }
+  .entretien-phase-steps .phase-pill.active { background: var(--selected-bg); color: var(--accent); font-weight: 600; }
   .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--border); color: var(--muted); margin-left: 8px; }
   .badge.ok { background: var(--badge-ok-bg); color: var(--ok); }
   .badge.warn { background: var(--badge-warn-bg); color: var(--warn); }
@@ -521,26 +527,27 @@
           <h2>🗣️ Souffleur <span id="souffleurBadge" class="badge hidden">0</span></h2>
 
           <!-- Tout ce qui est spécifique au type Entretien est regroupé ici,
-               dans UN SEUL bloc repliable, montré/caché d'un coup (au lieu
-               de plusieurs éléments cachés séparément) — pour une interface
-               homogène avec Standard/Daijour, qui n'ont pas ce bloc. -->
-          <details id="entretienToolsDetails" class="hidden" open style="margin-bottom:10px;">
-            <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🎯 Outils Entretien</summary>
-            <div style="margin-top:8px;">
-              <div class="controls" style="margin-bottom:8px; justify-content:space-between; align-items:center;">
-                <span id="entretienPhaseLabel" class="hint" style="margin:0;"></span>
-                <button id="entretienPhaseBtn" class="secondary small" type="button"></button>
-              </div>
-              <details id="pitchDetails" class="hidden" open style="margin-bottom:8px;">
-                <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🗣️ Mon pitch (clique pour replier)</summary>
-                <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; margin-top:6px; padding:10px; background:var(--item-bg); border-radius:10px; color:var(--item-text);"></div>
-              </details>
-              <div class="controls" style="margin-bottom:8px;">
-                <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">❓ Questions à poser au recruteur</button>
-              </div>
-              <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
+               dans UN SEUL bloc, montré/caché d'un coup (au lieu de plusieurs
+               éléments cachés séparément) — pour une interface homogène avec
+               Standard/Daijour, qui n'ont pas ce bloc. Tout son contenu
+               (phase, pitch, questions à poser) reste affiché en permanence,
+               sans repliage à cliquer : pendant l'entretien, tout doit être
+               visible d'un coup d'œil. -->
+          <div id="entretienToolsDetails" class="hidden" style="margin-bottom:10px; border:1px solid var(--border-soft); border-radius:10px; padding:10px;">
+            <div class="hint" style="margin-top:0; margin-bottom:8px;">🎯 Outils Entretien</div>
+            <div id="entretienPhaseSteps" class="entretien-phase-steps" style="margin-bottom:8px;"></div>
+            <div class="controls" style="margin-bottom:10px; justify-content:flex-end;">
+              <button id="entretienPhaseBtn" class="secondary small" type="button"></button>
             </div>
-          </details>
+            <div id="pitchDetails" class="hidden" style="margin-bottom:8px;">
+              <div class="hint" style="margin-top:0; margin-bottom:4px;">🗣️ Mon pitch</div>
+              <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; padding:10px; background:var(--item-bg); border-radius:10px; color:var(--item-text);"></div>
+            </div>
+            <div class="controls" style="margin-bottom:8px;">
+              <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">❓ Questions à poser au recruteur</button>
+            </div>
+            <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
+          </div>
 
           <div class="controls" style="margin-bottom:8px;">
             <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
@@ -793,7 +800,7 @@
   const genPracticeQuestionsBtn = $('genPracticeQuestionsBtn');
   const practiceQuestionsListEl = $('practiceQuestionsList');
   const pitchDetailsEl = $('pitchDetails');
-  const entretienPhaseLabelEl = $('entretienPhaseLabel');
+  const entretienPhaseStepsEl = $('entretienPhaseSteps');
   const entretienPhaseBtn = $('entretienPhaseBtn');
   const pitchTextEl = $('pitchText');
   const entretienToolsDetailsEl = $('entretienToolsDetails');
@@ -938,8 +945,10 @@
     mesquestions: null,
   };
   function renderEntretienPhase() {
-    if (!entretienPhaseLabelEl) return;
-    entretienPhaseLabelEl.textContent = 'Phase : ' + ENTRETIEN_PHASE_LABELS[entretienPhase];
+    if (!entretienPhaseStepsEl) return;
+    entretienPhaseStepsEl.innerHTML = ENTRETIEN_PHASES.map((p) =>
+      '<span class="phase-pill' + (p === entretienPhase ? ' active' : '') + '">' + escapeHtml(ENTRETIEN_PHASE_LABELS[p]) + '</span>'
+    ).join('');
     const nextLabel = ENTRETIEN_PHASE_NEXT_LABEL[entretienPhase];
     if (nextLabel) {
       entretienPhaseBtn.textContent = nextLabel;
