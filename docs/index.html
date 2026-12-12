@@ -158,19 +158,22 @@
   /* ---- Layout "tableau de bord" : transcription + souffleur + glossaire +
      actions, tout visible d'un coup, en plus grand. Toujours actif pendant
      une réunion (pas besoin de cliquer sur un bouton). ---- */
-  .live-grid {
-    display: grid;
-    grid-template-columns: 1.1fr 1.3fr;
+  .live-top-row {
+    display: flex;
     gap: 20px;
     align-items: start;
   }
-  @media (max-width: 900px) { .live-grid { grid-template-columns: 1fr; } }
+  .live-top-row > .live-pitch-col { flex: 1; }
+  .live-top-row > .live-souffleur-col { flex: 1.2; }
+  @media (max-width: 900px) { .live-top-row { flex-direction: column; } }
+  .live-transcript-collapsed { cursor: default; }
+  .live-transcript-collapsed > summary { cursor: pointer; }
   .view-tab.active-view { border-color: var(--accent); color: var(--accent); }
   #suggestions .item { font-size: 16px; }
   .meeting-clock { font-size: 18px; }
   #dashboardGlossaryList { max-height: 72vh; overflow-y: auto; font-size: 15px; }
   .glossary-term { font-weight: 700; }
-  #liveView .live-grid h2 { font-size: 20px; }
+  #liveView .live-top-row h2 { font-size: 20px; }
   #transcript, .transcript-view {
     max-height: 420px;
     overflow-y: auto;
@@ -509,46 +512,35 @@
           <div class="spk-chips" id="speakersLegend"></div>
         </details>
       </div>
-      <div class="live-grid">
-        <div class="panel" id="rightColPanel">
-          <div class="controls" style="margin-bottom:10px;">
-            <button id="viewTranscriptBtn" class="secondary small view-tab" type="button">📝 Transcription</button>
-            <button id="viewGlossaryBtn" class="secondary small view-tab" type="button">📖 Infos clés</button>
+      <!-- Pitch et Souffleur sont les deux blocs principaux pendant un
+           entretien : ils restent côte à côte, en haut, bien en valeur.
+           La transcription passe en dessous, repliée par défaut — utile à
+           relire mais pas ce qu'on doit garder sous les yeux en direct. -->
+      <div class="live-top-row">
+        <!-- Tout ce qui est spécifique au type Entretien est regroupé ici,
+             dans UN SEUL bloc, montré/caché d'un coup (au lieu de plusieurs
+             éléments cachés séparément) — pour une interface homogène avec
+             Standard/Daijour, qui n'ont pas ce bloc. Tout son contenu
+             (phase, pitch, questions à poser) reste affiché en permanence,
+             sans repliage à cliquer : pendant l'entretien, tout doit être
+             visible d'un coup d'œil. -->
+        <div class="panel live-pitch-col hidden" id="entretienToolsDetails">
+          <h2>🗣️ Mon pitch</h2>
+          <div id="entretienPhaseSteps" class="entretien-phase-steps" style="margin-bottom:8px;"></div>
+          <div class="controls" style="margin-bottom:10px; justify-content:flex-end;">
+            <button id="entretienPhaseBtn" class="secondary small" type="button"></button>
           </div>
-          <div id="transcriptView">
-            <div id="transcript"></div>
+          <div id="pitchDetails" class="hidden" style="margin-bottom:8px;">
+            <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; padding:10px; background:var(--item-bg); border-radius:10px; color:var(--item-text);"></div>
           </div>
-          <div id="glossaryView" class="hidden">
-            <h2 id="dashboardGlossaryTitle">📖 Glossaire</h2>
-            <div id="dashboardGlossaryList"></div>
+          <div class="controls" style="margin-bottom:8px;">
+            <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">❓ Questions à poser au recruteur</button>
           </div>
+          <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
         </div>
-        <div class="souffleur-panel" id="souffleurPanel">
+
+        <div class="souffleur-panel live-souffleur-col" id="souffleurPanel">
           <h2>🗣️ Souffleur <span id="souffleurBadge" class="badge hidden">0</span></h2>
-
-          <!-- Tout ce qui est spécifique au type Entretien est regroupé ici,
-               dans UN SEUL bloc, montré/caché d'un coup (au lieu de plusieurs
-               éléments cachés séparément) — pour une interface homogène avec
-               Standard/Daijour, qui n'ont pas ce bloc. Tout son contenu
-               (phase, pitch, questions à poser) reste affiché en permanence,
-               sans repliage à cliquer : pendant l'entretien, tout doit être
-               visible d'un coup d'œil. -->
-          <div id="entretienToolsDetails" class="hidden" style="margin-bottom:10px; border:1px solid var(--border-soft); border-radius:10px; padding:10px;">
-            <div class="hint" style="margin-top:0; margin-bottom:8px;">🎯 Outils Entretien</div>
-            <div id="entretienPhaseSteps" class="entretien-phase-steps" style="margin-bottom:8px;"></div>
-            <div class="controls" style="margin-bottom:10px; justify-content:flex-end;">
-              <button id="entretienPhaseBtn" class="secondary small" type="button"></button>
-            </div>
-            <div id="pitchDetails" class="hidden" style="margin-bottom:8px;">
-              <div class="hint" style="margin-top:0; margin-bottom:4px;">🗣️ Mon pitch</div>
-              <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; padding:10px; background:var(--item-bg); border-radius:10px; color:var(--item-text);"></div>
-            </div>
-            <div class="controls" style="margin-bottom:8px;">
-              <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">❓ Questions à poser au recruteur</button>
-            </div>
-            <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
-          </div>
-
           <div class="controls" style="margin-bottom:8px;">
             <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
             <button id="answerLastBtn" class="secondary small" type="button">⏪ Répondre au dernier passage</button>
@@ -565,6 +557,21 @@
           <div id="meetingPulse" class="hint" style="margin-top:10px;">Résumé en direct : pas encore assez de contenu pour résumer.</div>
         </div>
       </div>
+
+      <details class="panel live-transcript-collapsed" id="rightColPanel" style="margin-top:16px;">
+        <summary style="cursor:pointer; color:var(--muted); font-size:13px;">📝 Transcription / infos clés</summary>
+        <div class="controls" style="margin:10px 0;">
+          <button id="viewTranscriptBtn" class="secondary small view-tab" type="button">📝 Transcription</button>
+          <button id="viewGlossaryBtn" class="secondary small view-tab" type="button">📖 Infos clés</button>
+        </div>
+        <div id="transcriptView">
+          <div id="transcript"></div>
+        </div>
+        <div id="glossaryView" class="hidden">
+          <h2 id="dashboardGlossaryTitle">📖 Glossaire</h2>
+          <div id="dashboardGlossaryList"></div>
+        </div>
+      </details>
       <button id="souffleurFloatBtn" class="hidden" type="button">🗣️ Nouvelle suggestion</button>
       <div id="toastStack" class="toast-stack"></div>
     </div>
