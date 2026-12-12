@@ -2899,9 +2899,16 @@
     }
 
     const namedMe = speakerKey !== 'me' && mentionsMyName(text);
+    // En entretien, le recruteur ne formule pas toujours une vraie question
+    // ("Parlez-moi de votre parcours.", "Présentez-vous.") : on répond donc à
+    // toute phrase un peu substantielle venant de lui, pas seulement à celles
+    // qui ressemblent grammaticalement à une question.
+    const isEntretienAutre = meetingType === 'entretien' && speakerKey !== 'me' && text.trim().length >= 12;
     if (looksLikeQuestion(text.trim()) || namedMe) {
       const addressed = namedMe || looksAddressedToMe(text.trim(), speakerKey);
       maybeSuggest(text.trim(), 'Question détectée', false, false, addressed);
+    } else if (isEntretienAutre) {
+      maybeSuggest(text.trim(), 'Propos du recruteur', false, false, false);
     } else {
       const matched = triggerKeywords.find((kw) => kw && text.toLowerCase().includes(kw.toLowerCase()));
       if (matched) maybeSuggest(text.trim(), 'Mot-clé "' + matched + '"', true);
