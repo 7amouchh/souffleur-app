@@ -527,6 +527,10 @@
           <details id="entretienToolsDetails" class="hidden" open style="margin-bottom:10px;">
             <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🎯 Outils Entretien</summary>
             <div style="margin-top:8px;">
+              <div class="controls" style="margin-bottom:8px; justify-content:space-between; align-items:center;">
+                <span id="entretienPhaseLabel" class="hint" style="margin:0;"></span>
+                <button id="entretienPhaseBtn" class="secondary small" type="button"></button>
+              </div>
               <details id="pitchDetails" class="hidden" open style="margin-bottom:8px;">
                 <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🗣️ Mon pitch (clique pour replier)</summary>
                 <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; margin-top:6px; padding:10px; background:var(--item-bg); border-radius:10px; color:var(--item-text);"></div>
@@ -789,6 +793,8 @@
   const genPracticeQuestionsBtn = $('genPracticeQuestionsBtn');
   const practiceQuestionsListEl = $('practiceQuestionsList');
   const pitchDetailsEl = $('pitchDetails');
+  const entretienPhaseLabelEl = $('entretienPhaseLabel');
+  const entretienPhaseBtn = $('entretienPhaseBtn');
   const pitchTextEl = $('pitchText');
   const entretienToolsDetailsEl = $('entretienToolsDetails');
   const liveRecruiterQuestionsBtn = $('liveRecruiterQuestionsBtn');
@@ -912,6 +918,36 @@
 
 
   let meetingType = 'standard';
+  // Déroulé d'un entretien, décomposé en phases explicites (boutons dans le
+  // bloc "Outils Entretien") : avant le pitch, le souffleur ne réagit qu'aux
+  // vraies questions/mots-clés (présentation du poste par le recruteur =
+  // beaucoup de phrases, pas toutes pertinentes) ; une fois le pitch terminé
+  // ("qa"), il devient réactif à toute phrase substantielle du recruteur.
+  let entretienPhase = 'presentation';
+  const ENTRETIEN_PHASES = ['presentation', 'pitch', 'qa', 'mesquestions'];
+  const ENTRETIEN_PHASE_LABELS = {
+    presentation: 'Présentation du poste',
+    pitch: 'Mon pitch',
+    qa: 'Questions / réponses',
+    mesquestions: 'Mes questions au recruteur',
+  };
+  const ENTRETIEN_PHASE_NEXT_LABEL = {
+    presentation: '🎤 Je commence mon pitch',
+    pitch: '✅ Pitch terminé',
+    qa: '❓ Je pose mes questions',
+    mesquestions: null,
+  };
+  function renderEntretienPhase() {
+    if (!entretienPhaseLabelEl) return;
+    entretienPhaseLabelEl.textContent = 'Phase : ' + ENTRETIEN_PHASE_LABELS[entretienPhase];
+    const nextLabel = ENTRETIEN_PHASE_NEXT_LABEL[entretienPhase];
+    if (nextLabel) {
+      entretienPhaseBtn.textContent = nextLabel;
+      entretienPhaseBtn.classList.remove('hidden');
+    } else {
+      entretienPhaseBtn.classList.add('hidden');
+    }
+  }
   let daijourDiscussions = []; // {id, name, subject} — gérées par l'utilisateur, persistées en localStorage
   let selectedDaijourSubjects = []; // sujet(s) de la discussion choisie (déduits automatiquement, une discussion peut toucher plusieurs sujets)
   let selectedDaijourDiscussion = '';
@@ -2487,6 +2523,8 @@
     // + questions à poser), pour une interface homogène avec Standard/
     // Daijour qui n'ont simplement pas ce bloc du tout.
     entretienToolsDetailsEl.classList.toggle('hidden', meetingType !== 'entretien');
+    entretienPhase = 'presentation';
+    renderEntretienPhase();
     // Pitch affiché en grand (pour le lire directement à l'écran sans le
     // retenir par cœur, "les yeux que devant l'écran") seulement s'il y en
     // a un ; sinon on ne montre même pas ce sous-bloc.
@@ -2903,7 +2941,7 @@
     // ("Parlez-moi de votre parcours.", "Présentez-vous.") : on répond donc à
     // toute phrase un peu substantielle venant de lui, pas seulement à celles
     // qui ressemblent grammaticalement à une question.
-    const isEntretienAutre = meetingType === 'entretien' && speakerKey !== 'me' && text.trim().length >= 12;
+    const isEntretienAutre = meetingType === 'entretien' && entretienPhase === 'qa' && speakerKey !== 'me' && text.trim().length >= 12;
     if (looksLikeQuestion(text.trim()) || namedMe) {
       const addressed = namedMe || looksAddressedToMe(text.trim(), speakerKey);
       maybeSuggest(text.trim(), 'Question détectée', false, false, addressed);
@@ -3891,6 +3929,17 @@
   }
   genRecruiterQuestionsBtn.addEventListener('click', () => generateRecruiterQuestions(recruiterQuestionsListEl, genRecruiterQuestionsBtn));
   liveRecruiterQuestionsBtn.addEventListener('click', () => generateRecruiterQuestions(liveRecruiterQuestionsListEl, liveRecruiterQuestionsBtn));
+  entretienPhaseBtn.addEventListener('click', () => {
+    const i = ENTRETIEN_PHASES.indexOf(entretienPhase);
+    if (i < 0 || i >= ENTRETIEN_PHASES.length - 1) return;
+    entretienPhase = ENTRETIEN_PHASES[i + 1];
+    renderEntretienPhase();
+    // En passant en "mes questions", on génère tout de suite les questions à
+    // poser si ce n'est pas déjà fait, pour ne pas avoir un bouton de plus à cliquer.
+    if (entretienPhase === 'mesquestions' && !liveRecruiterQuestionsListEl.innerHTML.trim()) {
+      generateRecruiterQuestions(liveRecruiterQuestionsListEl, liveRecruiterQuestionsBtn);
+    }
+  });
 
   function renderActions() {
     actionsListEl.innerHTML = '';
