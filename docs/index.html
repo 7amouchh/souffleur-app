@@ -227,12 +227,16 @@
   #suggestions .a-long { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--souffleur-border); color: var(--item-text); }
   .controls { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
   .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
-  .entretien-phase-steps { display: flex; gap: 4px; }
+  .entretien-phase-steps { display: flex; gap: 8px; }
   .entretien-phase-steps .phase-pill {
-    flex: 1; text-align: center; padding: 4px 2px; border-radius: 999px;
-    background: var(--input-bg); color: var(--muted); font-size: 10px;
+    flex: 1; text-align: center; padding: 10px 6px; border-radius: 999px;
+    background: var(--input-bg); color: var(--muted); font-size: 13px; font-weight: 600;
+    border: 2px solid var(--souffleur-border); transition: background .2s, color .2s, border-color .2s;
   }
-  .entretien-phase-steps .phase-pill.active { background: var(--selected-bg); color: var(--accent); font-weight: 600; }
+  .entretien-phase-steps .phase-pill.active {
+    background: var(--souffleur); color: #fff; border-color: var(--souffleur);
+    box-shadow: 0 2px 8px rgba(0,0,0,.15);
+  }
   .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--border); color: var(--muted); margin-left: 8px; }
   .badge.ok { background: var(--badge-ok-bg); color: var(--ok); }
   .badge.warn { background: var(--badge-warn-bg); color: var(--warn); }
@@ -2952,21 +2956,53 @@
       return;
     }
 
-    const namedMe = speakerKey !== 'me' && mentionsMyName(text);
-    // En entretien, le recruteur ne formule pas toujours une vraie question
-    // ("Parlez-moi de votre parcours.", "Présentez-vous.") : on répond donc à
-    // toute phrase un peu substantielle venant de lui, pas seulement à celles
-    // qui ressemblent grammaticalement à une question.
-    const isEntretienAutre = meetingType === 'entretien' && entretienPhase === 'qa' && speakerKey !== 'me' && text.trim().length >= 12;
-    if (looksLikeQuestion(text.trim()) || namedMe) {
-      const addressed = namedMe || looksAddressedToMe(text.trim(), speakerKey);
-      maybeSuggest(text.trim(), 'Question détectée', false, false, addressed);
-    } else if (isEntretienAutre) {
-      maybeSuggest(text.trim(), 'Propos du recruteur', false, false, false);
-    } else {
-      const matched = triggerKeywords.find((kw) => kw && text.toLowerCase().includes(kw.toLowerCase()));
-      if (matched) maybeSuggest(text.trim(), 'Mot-clé "' + matched + '"', true);
+    // Mot-clé explicite : déclenchement immédiat (l'utilisateur l'a configuré
+    // pour être réactif tout de suite), pas d'attente.
+    const matched = triggerKeywords.find((kw) => kw && text.toLowerCase().includes(kw.toLowerCase()));
+    if (matched) {
+      maybeSuggest(text.trim(), 'Mot-clé "' + matched + '"', true);
+      return;
     }
+    // Pour une question/un propos "naturel", Deepgram envoie souvent la
+    // phrase en plusieurs morceaux "final" successifs (une micro-pause =
+    // un "final"), donc réagir au tout premier morceau ne capte qu'un bout
+    // de la phrase. On accumule donc les morceaux du même intervenant et on
+    // n'évalue/ne répond qu'une fois qu'il s'est tu un court instant —
+    // c'est-à-dire qu'il a fini sa phrase/question.
+    queueAutoTrigger(speakerKey, text.trim());
+  }
+
+  // Attente de silence avant d'évaluer une phrase candidate à une réponse du
+  // souffleur (voir commentaire dans handleTranscript ci-dessus).
+  const AUTO_TRIGGER_SILENCE_MS = 1700;
+  let pendingAutoTrigger = {}; // par speakerKey : { text, timer }
+  function queueAutoTrigger(speakerKey, text) {
+    if (!text) return;
+    if (!pendingAutoTrigger[speakerKey]) pendingAutoTrigger[speakerKey] = { text: '', timer: null };
+    const buf = pendingAutoTrigger[speakerKey];
+    buf.text = (buf.text ? buf.text + ' ' : '') + text;
+    clearTimeout(buf.timer);
+    buf.timer = setTimeout(() => {
+      const full = (buf.text || '').trim();
+      pendingAutoTrigger[speakerKey] = null;
+      if (!full) return;
+      const namedMe = speakerKey !== 'me' && mentionsMyName(full);
+      // En entretien, le recruteur ne formule pas toujours une vraie question
+      // ("Parlez-moi de votre parcours.", "Présentez-vous.") : on répond donc à
+      // toute phrase un peu substantielle venant de lui, pas seulement à celles
+      // qui ressemblent grammaticalement à une question.
+      const isEntretienAutre = meetingType === 'entretien' && entretienPhase === 'qa' && speakerKey !== 'me' && full.length >= 12;
+      if (looksLikeQuestion(full) || namedMe) {
+        const addressed = namedMe || looksAddressedToMe(full, speakerKey);
+        maybeSuggest(full, 'Question détectée', false, false, addressed);
+      } else if (isEntretienAutre) {
+        maybeSuggest(full, 'Propos du recruteur', false, false, false);
+      }
+    }, AUTO_TRIGGER_SILENCE_MS);
+  }
+  function clearPendingAutoTriggers() {
+    Object.values(pendingAutoTrigger).forEach((buf) => buf && clearTimeout(buf.timer));
+    pendingAutoTrigger = {};
   }
   function armCaptureQuestion() {
     captureQuestionArmed = true;
@@ -3139,20 +3175,21 @@
         }
       }
 
+      // Réponse détaillée affichée directement, sans clic : l'utilisateur
+      // veut tout de suite une réponse complète pendant l'entretien, pas une
+      // version courte qu'il faudrait développer manuellement. Le bouton ne
+      // sert plus qu'à réduire/ré-ouvrir une fois que le détail est chargé.
       let longLoaded = false;
       answerEl.insertAdjacentHTML('beforeend',
-        '<button class="secondary small" data-act="toggle-detail" type="button" style="margin-top:6px;">Voir plus de détails</button>' +
-        '<div class="a-long hidden"></div>' +
+        '<div class="a-long"></div>' +
+        '<button class="secondary small" data-act="toggle-detail" type="button" style="margin-top:6px;">Réduire les détails</button>' +
         (sources.length
           ? '<div class="sources-row">' + sources.map((s, i) => '<button class="secondary small source-chip" type="button" data-src-i="' + i + '">📄 ' + escapeHtml(s) + '</button>').join('') + '</div>' +
             '<div class="source-text hidden"></div>'
           : ''));
       const toggleBtn = answerEl.querySelector('[data-act="toggle-detail"]');
       const longEl = answerEl.querySelector('.a-long');
-      toggleBtn.addEventListener('click', async () => {
-        const nowHidden = longEl.classList.toggle('hidden');
-        toggleBtn.textContent = nowHidden ? 'Voir plus de détails' : 'Voir moins';
-        if (nowHidden || longLoaded) return;
+      async function loadLongAnswer() {
         longLoaded = true;
         longEl.innerHTML = '<span class="spinner"></span>';
         const longPrompt = buildLongPrompt(context, recentText, trigger, shortText, lang, meetingType);
@@ -3168,7 +3205,13 @@
         } catch (e) {
           longEl.textContent = 'Erreur : ' + e.message;
         }
+      }
+      toggleBtn.addEventListener('click', () => {
+        const nowHidden = longEl.classList.toggle('hidden');
+        toggleBtn.textContent = nowHidden ? 'Voir les détails' : 'Réduire les détails';
+        if (!nowHidden && !longLoaded) loadLongAnswer();
       });
+      loadLongAnswer();
       if (sources.length) {
         const sourceTextEl = answerEl.querySelector('.source-text');
         answerEl.querySelectorAll('.source-chip').forEach((btn, i) => {
@@ -3622,6 +3665,7 @@
     micConnected = false;
     Object.keys(interimDivs).forEach((k) => { if (interimDivs[k]) { interimDivs[k].remove(); } });
     interimDivs = {};
+    clearPendingAutoTriggers();
 
     liveView.classList.add('hidden');
     openFinalize();
