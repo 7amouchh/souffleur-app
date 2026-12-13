@@ -2973,32 +2973,53 @@
   }
 
   // Attente de silence avant d'évaluer une phrase candidate à une réponse du
-  // souffleur (voir commentaire dans handleTranscript ci-dessus).
-  const AUTO_TRIGGER_SILENCE_MS = 1700;
-  let pendingAutoTrigger = {}; // par speakerKey : { text, timer }
+  // souffleur (voir commentaire dans handleTranscript ci-dessus). Un simple
+  // délai fixe ne suffit pas : une question avec une pause de réflexion au
+  // milieu ("Est-ce que vous pouvez... me parler de votre expérience ?")
+  // peut dépasser le délai avant que la phrase soit terminée. On ajoute donc
+  // une condition de ponctuation finale (. ? ! …) : tant que le texte
+  // accumulé ne se termine pas par une ponctuation de fin de phrase, on
+  // considère que l'interlocuteur n'a probablement pas fini et on prolonge
+  // l'attente — avec un plafond pour ne jamais rester bloqué si la
+  // transcription ne pose pas de ponctuation finale.
+  const AUTO_TRIGGER_SILENCE_MS = 1800;
+  const AUTO_TRIGGER_MAX_WAIT_MS = 6000;
+  const SENTENCE_END_RE = /[.?!…]\s*$/;
+  let pendingAutoTrigger = {}; // par speakerKey : { text, timer, startedAt }
   function queueAutoTrigger(speakerKey, text) {
     if (!text) return;
-    if (!pendingAutoTrigger[speakerKey]) pendingAutoTrigger[speakerKey] = { text: '', timer: null };
+    if (!pendingAutoTrigger[speakerKey]) pendingAutoTrigger[speakerKey] = { text: '', timer: null, startedAt: Date.now() };
     const buf = pendingAutoTrigger[speakerKey];
     buf.text = (buf.text ? buf.text + ' ' : '') + text;
     clearTimeout(buf.timer);
-    buf.timer = setTimeout(() => {
-      const full = (buf.text || '').trim();
-      pendingAutoTrigger[speakerKey] = null;
-      if (!full) return;
-      const namedMe = speakerKey !== 'me' && mentionsMyName(full);
-      // En entretien, le recruteur ne formule pas toujours une vraie question
-      // ("Parlez-moi de votre parcours.", "Présentez-vous.") : on répond donc à
-      // toute phrase un peu substantielle venant de lui, pas seulement à celles
-      // qui ressemblent grammaticalement à une question.
-      const isEntretienAutre = meetingType === 'entretien' && entretienPhase === 'qa' && speakerKey !== 'me' && full.length >= 12;
-      if (looksLikeQuestion(full) || namedMe) {
-        const addressed = namedMe || looksAddressedToMe(full, speakerKey);
-        maybeSuggest(full, 'Question détectée', false, false, addressed);
-      } else if (isEntretienAutre) {
-        maybeSuggest(full, 'Propos du recruteur', false, false, false);
-      }
-    }, AUTO_TRIGGER_SILENCE_MS);
+    buf.timer = setTimeout(() => evaluateAutoTrigger(speakerKey), AUTO_TRIGGER_SILENCE_MS);
+  }
+  function evaluateAutoTrigger(speakerKey) {
+    const buf = pendingAutoTrigger[speakerKey];
+    if (!buf) return;
+    const full = (buf.text || '').trim();
+    const elapsed = Date.now() - buf.startedAt;
+    if (!full) { pendingAutoTrigger[speakerKey] = null; return; }
+    // Phrase pas terminée (pas de ponctuation finale) et on n'a pas encore
+    // atteint le délai plafond : on reporte, l'interlocuteur n'a sans doute
+    // pas fini de poser sa question.
+    if (!SENTENCE_END_RE.test(full) && elapsed < AUTO_TRIGGER_MAX_WAIT_MS) {
+      buf.timer = setTimeout(() => evaluateAutoTrigger(speakerKey), AUTO_TRIGGER_SILENCE_MS);
+      return;
+    }
+    pendingAutoTrigger[speakerKey] = null;
+    const namedMe = speakerKey !== 'me' && mentionsMyName(full);
+    // En entretien, le recruteur ne formule pas toujours une vraie question
+    // ("Parlez-moi de votre parcours.", "Présentez-vous.") : on répond donc à
+    // toute phrase un peu substantielle venant de lui, pas seulement à celles
+    // qui ressemblent grammaticalement à une question.
+    const isEntretienAutre = meetingType === 'entretien' && entretienPhase === 'qa' && speakerKey !== 'me' && full.length >= 12;
+    if (looksLikeQuestion(full) || namedMe) {
+      const addressed = namedMe || looksAddressedToMe(full, speakerKey);
+      maybeSuggest(full, 'Question détectée', false, false, addressed);
+    } else if (isEntretienAutre) {
+      maybeSuggest(full, 'Propos du recruteur', false, false, false);
+    }
   }
   function clearPendingAutoTriggers() {
     Object.values(pendingAutoTrigger).forEach((buf) => buf && clearTimeout(buf.timer));
