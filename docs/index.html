@@ -3164,7 +3164,7 @@
       let shortText = '';
       let started = false;
       try {
-        await raceStream(groqKey, geminiKey, shortPrompt, GROQ_MODEL_FAST, (delta) => {
+        await raceStreamWithRetry(groqKey, geminiKey, shortPrompt, GROQ_MODEL_FAST, (delta) => {
           if (!started) { started = true; shortElRef.textContent = ''; }
           shortText += delta;
           shortElRef.textContent = shortText;
@@ -3217,7 +3217,7 @@
         let acc = '';
         let longStarted = false;
         try {
-          await raceStream(groqKey, geminiKey, longPrompt, GROQ_MODEL_DETAIL, (delta) => {
+          await raceStreamWithRetry(groqKey, geminiKey, longPrompt, GROQ_MODEL_DETAIL, (delta) => {
             if (!longStarted) { longStarted = true; longEl.textContent = ''; }
             acc += delta;
             longEl.textContent = acc;
@@ -3646,6 +3646,28 @@
       });
     });
     if (!winnerName && lastErr) throw lastErr;
+  }
+
+  // Au-delà d'un certain rythme de questions, Groq peut renvoyer une erreur
+  // 429 "Rate limit reached... Please try again in X s" (quota de tokens/
+  // minute dépassé pour le modèle utilisé). Plutôt que d'afficher cette
+  // erreur technique au milieu d'un entretien, on patiente le délai indiqué
+  // par Groq (ou 3s par défaut) et on retente automatiquement, en silence.
+  function parseGroqRetryDelayMs(message) {
+    const m = /try again in\s*([\d.]+)\s*s/i.exec(message || '');
+    return m ? Math.min(Math.ceil(parseFloat(m[1]) * 1000) + 500, 12000) : 3000;
+  }
+  async function raceStreamWithRetry(groqKey, geminiKey, prompt, groqModel, onDelta, maxRetries) {
+    const retries = typeof maxRetries === 'number' ? maxRetries : 2;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await raceStream(groqKey, geminiKey, prompt, groqModel, onDelta);
+      } catch (e) {
+        const is429 = /HTTP 429/.test((e && e.message) || '');
+        if (!is429 || attempt >= retries) throw e;
+        await new Promise((r) => setTimeout(r, parseGroqRetryDelayMs(e.message)));
+      }
+    }
   }
 
   // Traduction gratuite (même endpoint non-officiel que l'appli mobile) :
