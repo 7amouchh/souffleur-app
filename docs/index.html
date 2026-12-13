@@ -168,6 +168,11 @@
   @media (max-width: 900px) { .live-top-row { flex-direction: column; } }
   .live-transcript-collapsed { cursor: default; }
   .live-transcript-collapsed > summary { cursor: pointer; }
+  /* Standard / Daijour : transcription (avec traduction en direct) toujours
+     visible à gauche, non repliable — contrairement à l'Entretien où elle
+     passe en dessous, repliée, car le pitch/souffleur priment. */
+  .live-top-row > #rightColPanel { flex: 1.1; margin-top: 0 !important; }
+  .live-top-row > #rightColPanel.live-transcript-pinned > summary { pointer-events: none; cursor: default; }
   .view-tab.active-view { border-color: var(--accent); color: var(--accent); }
   #suggestions .item { font-size: 16px; }
   .meeting-clock { font-size: 18px; }
@@ -815,6 +820,8 @@
   const entretienPhaseBtn = $('entretienPhaseBtn');
   const pitchTextEl = $('pitchText');
   const entretienToolsDetailsEl = $('entretienToolsDetails');
+  const rightColPanelEl = $('rightColPanel');
+  const liveTopRowEl = document.querySelector('.live-top-row');
   const liveRecruiterQuestionsBtn = $('liveRecruiterQuestionsBtn');
   const liveRecruiterQuestionsListEl = $('liveRecruiterQuestionsList');
   const recruiterQuestionsPanelEl = $('recruiterQuestionsPanel');
@@ -2527,6 +2534,30 @@
   // navigateur ne peut capter le son d'une autre appli (Teams, etc.) QUE via
   // le partage d'écran (limitation du navigateur, pas un choix de l'app),
   // donc ce mode ne transcrit que la voix captée par le micro.
+  // En Entretien, les deux blocs principaux à garder sous les yeux sont le
+  // pitch et le souffleur (côte à côte, en haut) ; la transcription passe
+  // en dessous, repliée. En Standard/Daijour, il n'y a pas de pitch — ce
+  // qu'il faut garder sous les yeux, c'est la transcription elle-même
+  // (utile notamment pour suivre une traduction en direct lors d'une
+  // réunion en anglais), donc on revient à la disposition d'origine :
+  // transcription à gauche, souffleur à droite, toutes les deux visibles en
+  // permanence (transcription non repliable).
+  function layoutLiveScreenForMeetingType() {
+    if (meetingType === 'entretien') {
+      if (rightColPanelEl.previousElementSibling !== liveTopRowEl) {
+        liveTopRowEl.insertAdjacentElement('afterend', rightColPanelEl);
+      }
+      rightColPanelEl.classList.remove('live-transcript-pinned');
+      rightColPanelEl.open = false;
+    } else {
+      if (rightColPanelEl.parentElement !== liveTopRowEl) {
+        liveTopRowEl.insertBefore(rightColPanelEl, liveTopRowEl.firstChild);
+      }
+      rightColPanelEl.classList.add('live-transcript-pinned');
+      rightColPanelEl.open = true;
+    }
+  }
+
   function revealLiveOnce() {
     if (revealedLive) return;
     revealedLive = true;
@@ -2543,6 +2574,7 @@
     // + questions à poser), pour une interface homogène avec Standard/
     // Daijour qui n'ont simplement pas ce bloc du tout.
     entretienToolsDetailsEl.classList.toggle('hidden', meetingType !== 'entretien');
+    layoutLiveScreenForMeetingType();
     entretienPhase = 'presentation';
     renderEntretienPhase();
     // Pitch affiché en grand (pour le lire directement à l'écran sans le
