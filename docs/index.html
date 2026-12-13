@@ -3005,18 +3005,16 @@
   }
 
   // Attente de silence avant d'évaluer une phrase candidate à une réponse du
-  // souffleur (voir commentaire dans handleTranscript ci-dessus). Un simple
-  // délai fixe ne suffit pas : une question avec une pause de réflexion au
-  // milieu ("Est-ce que vous pouvez... me parler de votre expérience ?")
-  // peut dépasser le délai avant que la phrase soit terminée. On ajoute donc
-  // une condition de ponctuation finale (. ? ! …) : tant que le texte
-  // accumulé ne se termine pas par une ponctuation de fin de phrase, on
-  // considère que l'interlocuteur n'a probablement pas fini et on prolonge
-  // l'attente — avec un plafond pour ne jamais rester bloqué si la
-  // transcription ne pose pas de ponctuation finale.
-  const AUTO_TRIGGER_SILENCE_MS = 1800;
-  const AUTO_TRIGGER_MAX_WAIT_MS = 6000;
-  const SENTENCE_END_RE = /[.?!…]\s*$/;
+  // souffleur (voir commentaire dans handleTranscript ci-dessus). Compromis
+  // réactivité/fiabilité : on attend peu (900 ms) par défaut pour répondre
+  // vite, SAUF quand la phrase accumulée se termine visiblement en plein
+  // milieu (par un mot de liaison — "de", "que", "pour"...), auquel cas on
+  // suppose que l'interlocuteur n'a pas fini et on patiente un peu plus —
+  // avec un plafond pour ne jamais rester bloqué.
+  const AUTO_TRIGGER_SILENCE_MS = 900;
+  const AUTO_TRIGGER_EXTRA_WAIT_MS = 1100;
+  const AUTO_TRIGGER_MAX_WAIT_MS = 4000;
+  const DANGLING_END_RE = /\b(de|du|des|d'|le|la|les|l'|un|une|et|ou|que|qu'|qui|pour|avec|dans|sur|chez|mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|leur|leurs|au|aux|en|par|comme|donc|mais|car|si|est|sont|avez|avons|the|a|an|of|to|and|or|that|for|in|on|with|your|my|his|her|our|their|is|are|do|does|did|have|has|had|will|would|can|could)\s*$/i;
   let pendingAutoTrigger = {}; // par speakerKey : { text, timer, startedAt }
   function queueAutoTrigger(speakerKey, text) {
     if (!text) return;
@@ -3032,11 +3030,13 @@
     const full = (buf.text || '').trim();
     const elapsed = Date.now() - buf.startedAt;
     if (!full) { pendingAutoTrigger[speakerKey] = null; return; }
-    // Phrase pas terminée (pas de ponctuation finale) et on n'a pas encore
-    // atteint le délai plafond : on reporte, l'interlocuteur n'a sans doute
-    // pas fini de poser sa question.
-    if (!SENTENCE_END_RE.test(full) && elapsed < AUTO_TRIGGER_MAX_WAIT_MS) {
-      buf.timer = setTimeout(() => evaluateAutoTrigger(speakerKey), AUTO_TRIGGER_SILENCE_MS);
+    // Phrase qui se termine en plein milieu (mot de liaison) et plafond pas
+    // encore atteint : on patiente un peu plus, l'interlocuteur n'a
+    // probablement pas fini. Sinon (phrase complète ou plafond atteint), on
+    // répond tout de suite plutôt que d'attendre une ponctuation qui ne
+    // viendra pas toujours.
+    if (DANGLING_END_RE.test(full) && elapsed < AUTO_TRIGGER_MAX_WAIT_MS) {
+      buf.timer = setTimeout(() => evaluateAutoTrigger(speakerKey), AUTO_TRIGGER_EXTRA_WAIT_MS);
       return;
     }
     pendingAutoTrigger[speakerKey] = null;
