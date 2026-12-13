@@ -3377,7 +3377,9 @@
   // en direct (gagnant de la course avec Gemini), un plus "fin" pour la
   // version détaillée (chargée seulement à la demande, sur clic "Voir plus
   // de détails" — on ne paie ce modèle plus lourd que si Mohamed en a besoin).
-  const GROQ_MODEL_FAST = 'llama-3.1-8b-instant';
+  // llama-3.1-8b-instant a été retiré par Groq (16 août 2026) pour les comptes
+  // gratuits/développeur ; remplacement recommandé par Groq lui-même.
+  const GROQ_MODEL_FAST = 'openai/gpt-oss-20b';
   const GROQ_MODEL_DETAIL = 'openai/gpt-oss-120b';
 
   async function askGroq(key, prompt) {
