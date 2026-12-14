@@ -72,7 +72,12 @@
     text-align: left; width: 100%; cursor: pointer; transition: background .15s ease, color .15s ease;
   }
   .sidebar .sidebar-link:hover:not(.active) { background: var(--input-bg); color: var(--text); }
-  .sidebar .sidebar-link.active { background: var(--selected-bg); color: #c9bbff; font-weight: 600; }
+  .sidebar .sidebar-link.active {
+    background: var(--selected-bg); color: #c9bbff; font-weight: 600;
+    border-left: 3px solid transparent;
+    border-image: linear-gradient(180deg, var(--accent), var(--accent-2)) 1;
+    padding-left: 9px;
+  }
   html[data-theme="light"] .sidebar .sidebar-link.active { color: var(--accent); }
   .sidebar-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
   .main-area { flex: 1 1 auto; min-width: 0; }
@@ -140,7 +145,7 @@
   button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
   button.secondary:hover:not(:disabled) { border-color: var(--accent); filter: none; }
   button.danger-active { background: var(--err); border-color: var(--err); color: #fff; }
-  #captureQuestionBtn.active { background: var(--accent); border-color: var(--accent); color: #fff; animation: pulse-rec 1s infinite; }
+  #captureQuestionBtn.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: #fff; animation: pulse-rec 1s infinite; }
   @keyframes pulse-rec { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
   button.danger { background: transparent; border: 1px solid #5c2626; color: var(--err); }
   button.small { padding: 5px 10px; font-size: 12px; }
@@ -246,7 +251,7 @@
   .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--border); color: var(--muted); margin-left: 8px; }
   .badge.ok { background: var(--badge-ok-bg); color: var(--ok); }
   .badge.warn { background: var(--badge-warn-bg); color: var(--warn); }
-  .badge.addressed { background: var(--souffleur); color: #fff; }
+  .badge.addressed { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
   .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--souffleur); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; margin-right: 6px; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .souffleur-panel.flash { animation: souffleurFlash 1.4s ease; }
@@ -254,7 +259,7 @@
     0% { box-shadow: 0 0 0 0 var(--souffleur); border-color: var(--souffleur); }
     100% { box-shadow: 0 0 0 10px rgba(0,0,0,0); border-color: var(--souffleur-border); }
   }
-  #souffleurBadge { background: var(--souffleur); color: #fff; }
+  #souffleurBadge { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
   #souffleurFloatBtn {
     position: fixed; right: 24px; bottom: 24px; z-index: 40;
     box-shadow: 0 4px 18px rgba(0,0,0,.35);
@@ -287,7 +292,11 @@
     cursor: pointer; background: var(--input-bg); transition: border-color .15s ease;
   }
   .card:hover { border-color: var(--border-soft); }
-  .card.selected { border-color: var(--accent); background: var(--selected-bg); }
+  .card.selected {
+    border: 2px solid transparent;
+    background: linear-gradient(var(--selected-bg), var(--selected-bg)) padding-box,
+      linear-gradient(135deg, var(--accent), var(--accent-2)) border-box;
+  }
   .card h4 { margin: 0 0 4px; font-size: 14px; }
   .card p { margin: 0; font-size: 12px; color: var(--muted); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
@@ -535,18 +544,25 @@
              sans repliage à cliquer : pendant l'entretien, tout doit être
              visible d'un coup d'œil. -->
         <div class="panel live-pitch-col hidden" id="entretienToolsDetails">
-          <h2>🗣️ Mon pitch</h2>
+          <h2 id="livePitchColHeading">🗣️ Mon pitch</h2>
           <div id="entretienPhaseSteps" class="entretien-phase-steps" style="margin-bottom:8px;"></div>
           <div class="controls" style="margin-bottom:10px; justify-content:flex-end;">
             <button id="entretienPhaseBtn" class="secondary small" type="button"></button>
           </div>
+          <!-- Phase "Mes questions au recruteur" : le pitch n'a plus lieu
+               d'être affiché, donc ce bloc passe devant (voir
+               layoutLiveQuestionsForPhase) pour être visible sans avoir à
+               chercher, au lieu de rester tout en bas sous un pitch qui n'est
+               plus utile à ce stade. -->
+          <div id="liveRecruiterQuestionsWrap">
+            <div class="controls" style="margin-bottom:8px;">
+              <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">❓ Questions à poser au recruteur</button>
+            </div>
+            <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
+          </div>
           <div id="pitchDetails" class="hidden" style="margin-bottom:8px;">
             <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; padding:10px; background:var(--item-bg); border-radius:10px; color:var(--item-text);"></div>
           </div>
-          <div class="controls" style="margin-bottom:8px;">
-            <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">❓ Questions à poser au recruteur</button>
-          </div>
-          <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
         </div>
 
         <div class="souffleur-panel live-souffleur-col" id="souffleurPanel">
@@ -817,6 +833,7 @@
   const genPracticeQuestionsBtn = $('genPracticeQuestionsBtn');
   const practiceQuestionsListEl = $('practiceQuestionsList');
   const pitchDetailsEl = $('pitchDetails');
+  const livePitchColHeadingEl = $('livePitchColHeading');
   const entretienPhaseStepsEl = $('entretienPhaseSteps');
   const entretienPhaseBtn = $('entretienPhaseBtn');
   const pitchTextEl = $('pitchText');
@@ -989,6 +1006,20 @@
     }
     if (meetingType === 'entretien' && ENTRETIEN_PHASE_MIC_IS_ME.hasOwnProperty(entretienPhase)) {
       setMicIsMe(ENTRETIEN_PHASE_MIC_IS_ME[entretienPhase]);
+    }
+    // En phase "Mes questions au recruteur", le pitch n'est plus utile à
+    // l'écran : on le masque et on met les questions à poser en avant (déjà
+    // placées avant le pitch dans le HTML), bien visibles sans avoir à
+    // cliquer sur le bouton.
+    if (meetingType === 'entretien' && livePitchColHeadingEl) {
+      const isMesQuestions = entretienPhase === 'mesquestions';
+      livePitchColHeadingEl.textContent = isMesQuestions ? '❓ Mes questions au recruteur' : '🗣️ Mon pitch';
+      if (isMesQuestions) {
+        pitchDetailsEl.classList.add('hidden');
+        liveRecruiterQuestionsListEl.classList.remove('hidden');
+      } else {
+        pitchDetailsEl.classList.toggle('hidden', !entretienPitchEl.value.trim());
+      }
     }
   }
   let daijourDiscussions = []; // {id, name, subject} — gérées par l'utilisateur, persistées en localStorage
