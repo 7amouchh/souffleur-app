@@ -46,11 +46,38 @@
     --badge-warn-bg: #fdecd2;
     --sidebar-bg: #ffffff;
   }
+  html[data-theme="light"] body {
+    background:
+      linear-gradient(180deg,
+        rgba(124,92,255,.09) 0%,
+        rgba(34,211,238,.06) 25%,
+        rgba(255,92,180,.04) 50%,
+        rgba(34,211,238,.06) 75%,
+        rgba(124,92,255,.08) 100%),
+      radial-gradient(900px 700px at 8% 6%, rgba(124,92,255,.12), transparent 60%),
+      radial-gradient(900px 700px at 92% 94%, rgba(34,211,238,.10), transparent 60%),
+      var(--bg);
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     font-family: 'Inter', -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    background: var(--bg);
+    /* Fond "mesh gradient" : un dégradé linéaire continu du haut au bas de
+       LA PAGE ENTIÈRE (en %, donc il couvre toute sa hauteur quelle que
+       soit la longueur de la vue, pas juste des taches isolées), plus
+       quelques taches de couleur en plus pour la profondeur. Pas de
+       background-attachment:fixed, qui calerait tout sur la fenêtre au
+       lieu de la page. */
+    background:
+      linear-gradient(180deg,
+        rgba(124,92,255,.16) 0%,
+        rgba(34,211,238,.10) 25%,
+        rgba(255,92,180,.08) 50%,
+        rgba(34,211,238,.10) 75%,
+        rgba(124,92,255,.14) 100%),
+      radial-gradient(900px 700px at 8% 6%, rgba(124,92,255,.22), transparent 60%),
+      radial-gradient(900px 700px at 92% 94%, rgba(34,211,238,.18), transparent 60%),
+      var(--bg);
     color: var(--text);
     -webkit-font-smoothing: antialiased;
     letter-spacing: -.005em;
