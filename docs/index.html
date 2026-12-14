@@ -2645,8 +2645,13 @@
     // en fr/en si le choix automatique se trompe trop souvent.
     const langParam = 'language=' + meetingLanguage;
     const keytermParam = buildKeytermsParam();
-    const sysParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&diarize=true' + keytermParam;
-    const micParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true' + keytermParam;
+    // utterance_end_ms : demande à Deepgram d'envoyer un vrai événement de
+    // "fin de tour de parole" (UtteranceEnd) après ce délai de silence,
+    // distinct des multiples "final" envoyés en cours de phrase — c'est ce
+    // signal, et non plus une estimation côté client, qui dit au souffleur
+    // que la question est complète (voir queueAutoTrigger plus bas).
+    const sysParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&diarize=true&utterance_end_ms=1300' + keytermParam;
+    const micParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&utterance_end_ms=1300' + keytermParam;
 
     if (sysStream) openSysSocket(sysParams, dgKey);
     if (micConnected) openMicSocket(micParams, dgKey);
@@ -2671,7 +2676,7 @@
   function openSysSocket(sysParams, dgKey) {
     if (wsSys) { try { wsSys.onclose = null; wsSys.close(); } catch (e) {} wsSys = null; }
     if (sysRecorder) { try { sysRecorder.stop(); } catch (e) {} sysRecorder = null; }
-    sysParams = sysParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true&diarize=true' + buildKeytermsParam());
+    sysParams = sysParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true&diarize=true&utterance_end_ms=1300' + buildKeytermsParam());
     dgKey = dgKey || deepgramKeyEl.value.trim();
     if (!dgKey || !sysStream) return;
     wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
@@ -2680,6 +2685,14 @@
     wsSys.onmessage = (evt) => {
       try {
         const msg = JSON.parse(evt.data);
+        // Deepgram signale ici que l'interlocuteur (son système = les
+        // autres participants) s'est vraiment tu — par opposition aux
+        // multiples "final" reçus en cours de phrase. C'est ce signal qui
+        // doit déclencher la réponse du souffleur, pas une estimation.
+        if (msg.type === 'UtteranceEnd') {
+          Object.keys(pendingAutoTrigger).filter((k) => k.indexOf('other:') === 0).forEach(forceEvaluateAutoTrigger);
+          return;
+        }
         const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
         if (!alt) return;
         const text = alt.transcript || '';
@@ -2701,7 +2714,7 @@
   function openMicSocket(micParams, dgKey) {
     if (wsMic) { try { wsMic.onclose = null; wsMic.close(); } catch (e) {} wsMic = null; }
     if (micRecorder) { try { micRecorder.stop(); } catch (e) {} micRecorder = null; }
-    micParams = micParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true' + buildKeytermsParam());
+    micParams = micParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true&utterance_end_ms=1300' + buildKeytermsParam());
     dgKey = dgKey || deepgramKeyEl.value.trim();
     if (!dgKey) return;
     wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + micParams, ['token', dgKey]);
@@ -2713,6 +2726,11 @@
     wsMic.onmessage = (evt) => {
       try {
         const msg = JSON.parse(evt.data);
+        if (msg.type === 'UtteranceEnd') {
+          forceEvaluateAutoTrigger('me');
+          forceEvaluateAutoTrigger('micOther');
+          return;
+        }
         const alt = msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
         if (!alt) return;
         const text = alt.transcript || '';
@@ -3004,42 +3022,36 @@
     queueAutoTrigger(speakerKey, text.trim());
   }
 
-  // Attente de silence avant d'évaluer une phrase candidate à une réponse du
-  // souffleur (voir commentaire dans handleTranscript ci-dessus). Compromis
-  // réactivité/fiabilité : on attend peu (900 ms) par défaut pour répondre
-  // vite, SAUF quand la phrase accumulée se termine visiblement en plein
-  // milieu (par un mot de liaison — "de", "que", "pour"...), auquel cas on
-  // suppose que l'interlocuteur n'a pas fini et on patiente un peu plus —
-  // avec un plafond pour ne jamais rester bloqué.
-  const AUTO_TRIGGER_SILENCE_MS = 900;
-  const AUTO_TRIGGER_EXTRA_WAIT_MS = 1100;
-  const AUTO_TRIGGER_MAX_WAIT_MS = 4000;
-  const DANGLING_END_RE = /\b(de|du|des|d'|le|la|les|l'|un|une|et|ou|que|qu'|qui|pour|avec|dans|sur|chez|mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|leur|leurs|au|aux|en|par|comme|donc|mais|car|si|est|sont|avez|avons|the|a|an|of|to|and|or|that|for|in|on|with|your|my|his|her|our|their|is|are|do|does|did|have|has|had|will|would|can|could)\s*$/i;
-  let pendingAutoTrigger = {}; // par speakerKey : { text, timer, startedAt }
+  // Un simple délai de silence estimé côté client ne peut pas distinguer de
+  // façon fiable "l'interlocuteur a fini sa question" de "il marque juste
+  // une pause de réflexion au milieu" — d'où les questions coupées en plein
+  // milieu malgré les réglages précédents. La bonne source de vérité est
+  // Deepgram lui-même : avec utterance_end_ms configuré sur le flux (voir
+  // connectDeepgramSockets), Deepgram envoie un événement "UtteranceEnd"
+  // quand l'interlocuteur s'est VRAIMENT tu — par opposition aux multiples
+  // "final" reçus en cours de phrase, qui ne marquent que la fin d'un
+  // segment stabilisé, pas la fin du tour de parole. On accumule donc tous
+  // les segments d'un même intervenant, et on ne répond qu'à la réception
+  // de ce signal (forceEvaluateAutoTrigger, appelé depuis les onmessage des
+  // deux sockets) — avec un filet de sécurité si jamais cet événement
+  // n'arrivait pas, pour ne jamais rester bloqué.
+  const AUTO_TRIGGER_SAFETY_MS = 4500;
+  let pendingAutoTrigger = {}; // par speakerKey : { text, timer }
   function queueAutoTrigger(speakerKey, text) {
     if (!text) return;
-    if (!pendingAutoTrigger[speakerKey]) pendingAutoTrigger[speakerKey] = { text: '', timer: null, startedAt: Date.now() };
+    if (!pendingAutoTrigger[speakerKey]) pendingAutoTrigger[speakerKey] = { text: '', timer: null };
     const buf = pendingAutoTrigger[speakerKey];
     buf.text = (buf.text ? buf.text + ' ' : '') + text;
     clearTimeout(buf.timer);
-    buf.timer = setTimeout(() => evaluateAutoTrigger(speakerKey), AUTO_TRIGGER_SILENCE_MS);
+    buf.timer = setTimeout(() => forceEvaluateAutoTrigger(speakerKey), AUTO_TRIGGER_SAFETY_MS);
   }
-  function evaluateAutoTrigger(speakerKey) {
+  function forceEvaluateAutoTrigger(speakerKey) {
     const buf = pendingAutoTrigger[speakerKey];
     if (!buf) return;
-    const full = (buf.text || '').trim();
-    const elapsed = Date.now() - buf.startedAt;
-    if (!full) { pendingAutoTrigger[speakerKey] = null; return; }
-    // Phrase qui se termine en plein milieu (mot de liaison) et plafond pas
-    // encore atteint : on patiente un peu plus, l'interlocuteur n'a
-    // probablement pas fini. Sinon (phrase complète ou plafond atteint), on
-    // répond tout de suite plutôt que d'attendre une ponctuation qui ne
-    // viendra pas toujours.
-    if (DANGLING_END_RE.test(full) && elapsed < AUTO_TRIGGER_MAX_WAIT_MS) {
-      buf.timer = setTimeout(() => evaluateAutoTrigger(speakerKey), AUTO_TRIGGER_EXTRA_WAIT_MS);
-      return;
-    }
+    clearTimeout(buf.timer);
     pendingAutoTrigger[speakerKey] = null;
+    const full = (buf.text || '').trim();
+    if (!full) return;
     const namedMe = speakerKey !== 'me' && mentionsMyName(full);
     // En entretien, le recruteur ne formule pas toujours une vraie question
     // ("Parlez-moi de votre parcours.", "Présentez-vous.") : on répond donc à
