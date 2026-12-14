@@ -1034,18 +1034,16 @@
     if (meetingType === 'entretien' && ENTRETIEN_PHASE_MIC_IS_ME.hasOwnProperty(entretienPhase)) {
       setMicIsMe(ENTRETIEN_PHASE_MIC_IS_ME[entretienPhase]);
     }
-    // En phase "Mes questions au recruteur", le pitch n'est plus utile à
-    // l'écran : on le masque et on met les questions à poser en avant (déjà
-    // placées avant le pitch dans le HTML), bien visibles sans avoir à
-    // cliquer sur le bouton.
+    // En phase "Mes questions au recruteur", les questions à poser passent
+    // en avant (déjà placées avant le pitch dans le HTML) et bien visibles
+    // sans avoir à cliquer sur le bouton ; le pitch reste consultable juste
+    // après, au cas où.
     if (meetingType === 'entretien' && livePitchColHeadingEl) {
       const isMesQuestions = entretienPhase === 'mesquestions';
       livePitchColHeadingEl.textContent = isMesQuestions ? '❓ Mes questions au recruteur' : '🗣️ Mon pitch';
+      pitchDetailsEl.classList.toggle('hidden', !entretienPitchEl.value.trim());
       if (isMesQuestions) {
-        pitchDetailsEl.classList.add('hidden');
         liveRecruiterQuestionsListEl.classList.remove('hidden');
-      } else {
-        pitchDetailsEl.classList.toggle('hidden', !entretienPitchEl.value.trim());
       }
     }
   }
