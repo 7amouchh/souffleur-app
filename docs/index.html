@@ -28,6 +28,7 @@
     --badge-ok-bg: #122017;
     --badge-warn-bg: #241a10;
     --sidebar-bg: #0e1016;
+    --panel-glass: rgba(18,15,28,.68);
   }
   html[data-theme="light"] {
     --input-bg: #f3f4f7;
@@ -45,6 +46,7 @@
     --badge-ok-bg: #dcf6e6;
     --badge-warn-bg: #fdecd2;
     --sidebar-bg: #ffffff;
+    --panel-glass: rgba(255,255,255,.72);
   }
   html[data-theme="light"] body {
     background:
@@ -120,13 +122,26 @@
   h3 { font-size: 15px; margin: 0 0 8px; }
   .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
   .panel {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 16px;
+    background: var(--panel-glass);
+    border: 1px solid var(--border-soft);
+    border-radius: 18px;
     padding: 20px;
     margin-bottom: 16px;
     transition: border-color .15s ease;
+    position: relative;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 10px 28px rgba(0,0,0,.16);
   }
+  /* Reflet "verre" en haut de chaque carte — effet "liquid glass". */
+  .panel::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0; height: 46%;
+    border-radius: 18px 18px 0 0;
+    background: linear-gradient(180deg, rgba(255,255,255,.07), transparent);
+    pointer-events: none;
+  }
+  .panel > * { position: relative; }
   .panel h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .section-summary {
     font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600;
@@ -155,21 +170,31 @@
   textarea { min-height: 70px; resize: vertical; font-family: inherit; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; }
   .row > div { flex: 1; min-width: 220px; }
+  /* Boutons "liquid glass" : fond translucide + reflet en haut + ombre
+     douce, au lieu d'un simple aplat de couleur. */
   button {
-    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.30), rgba(255,255,255,0) 55%),
+      linear-gradient(135deg, var(--accent), var(--accent-2));
     color: #fff;
-    border: none;
-    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,.22);
+    border-radius: 999px;
     padding: 10px 18px;
     font-size: 14px;
     font-weight: 600;
     font-family: inherit;
     cursor: pointer;
-    transition: filter .15s ease, transform .1s ease;
+    box-shadow: 0 6px 16px rgba(124,92,255,.28), inset 0 1px 0 rgba(255,255,255,.3);
+    transition: filter .15s ease, transform .1s ease, box-shadow .15s ease;
   }
   button:hover:not(:disabled) { filter: brightness(1.08); }
   button:active:not(:disabled) { transform: scale(.98); }
-  button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  button.secondary {
+    background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 60%), var(--input-bg);
+    border: 1px solid var(--border-soft);
+    color: var(--text);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+  }
   button.secondary:hover:not(:disabled) { border-color: var(--accent); filter: none; }
   button.danger-active { background: var(--err); border-color: var(--err); color: #fff; }
   #captureQuestionBtn.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: #fff; animation: pulse-rec 1s infinite; }
@@ -259,6 +284,25 @@
      trouvées + pas de "je ne sais pas" détecté = confiance haute). */
   #suggestions .item.conf-high { border-left-color: var(--ok); }
   #suggestions .item.conf-low { border-left-color: var(--warn); }
+  /* Met en évidence la toute dernière suggestion arrivée, pour la
+     repérer d'un coup d'œil dans la pile sans avoir à comparer les dates. */
+  #suggestions .item.is-latest {
+    position: relative;
+    box-shadow: 0 0 0 2px var(--souffleur), 0 6px 18px rgba(0,0,0,.22);
+  }
+  #suggestions .item.is-latest::after {
+    content: "🆕 Dernière";
+    position: absolute;
+    top: -10px;
+    right: 12px;
+    background: var(--souffleur);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 999px;
+    letter-spacing: .02em;
+  }
   #suggestions .q { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
   #suggestions .a-short { font-weight: 600; }
   #suggestions .a-long { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--souffleur-border); color: var(--item-text); }
@@ -286,7 +330,11 @@
     0% { box-shadow: 0 0 0 0 var(--souffleur); border-color: var(--souffleur); }
     100% { box-shadow: 0 0 0 10px rgba(0,0,0,0); border-color: var(--souffleur-border); }
   }
-  #souffleurBadge { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
+  #souffleurBadge {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    color: #fff;
+    box-shadow: 0 0 0 3px rgba(124,92,255,.16), 0 3px 10px rgba(124,92,255,.35);
+  }
   #souffleurFloatBtn {
     position: fixed; right: 24px; bottom: 24px; z-index: 40;
     box-shadow: 0 4px 18px rgba(0,0,0,.35);
@@ -296,12 +344,21 @@
     display: flex; flex-direction: column; gap: 10px; max-width: 320px;
   }
   .toast-card {
-    background: var(--item-bg); color: var(--item-text);
-    border: 1px solid var(--souffleur-border); border-left: 3px solid var(--souffleur);
-    border-radius: 12px; padding: 12px 14px; font-size: 13px;
-    box-shadow: 0 6px 20px rgba(0,0,0,.3);
+    position: relative;
+    background: var(--panel-glass); color: var(--item-text);
+    border: 1px solid rgba(255,255,255,.14); border-left: 3px solid var(--souffleur);
+    border-radius: 14px; padding: 12px 14px; font-size: 13px;
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    box-shadow: 0 10px 28px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.08);
     animation: toastIn .25s ease;
+    overflow: hidden;
   }
+  .toast-card::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 50%;
+    background: linear-gradient(180deg, rgba(255,255,255,.08), transparent);
+    pointer-events: none;
+  }
+  .toast-card > * { position: relative; }
   @keyframes toastIn { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
   .toast-card .q { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
   .toast-card .controls { margin-top: 8px; }
@@ -593,7 +650,9 @@
         </div>
 
         <div class="souffleur-panel live-souffleur-col" id="souffleurPanel">
-          <h2>🗣️ Souffleur <span id="souffleurBadge" class="badge hidden">0</span></h2>
+          <h2>🗣️ Souffleur <span id="souffleurBadge" class="badge hidden">0</span>
+            <button id="pipHudBtn" class="secondary small" type="button" style="margin-left:8px; font-weight:600; text-transform:none; letter-spacing:0;">🪟 Mode flottant</button>
+          </h2>
           <div class="controls" style="margin-bottom:8px;">
             <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
             <button id="answerLastBtn" class="secondary small" type="button">⏪ Répondre au dernier passage</button>
@@ -955,6 +1014,7 @@
   const muteMicBtn = $('muteMicBtn');
   const micIsMeBtn = $('micIsMeBtn');
   const souffleurPanelEl = $('souffleurPanel');
+  const pipHudBtn = $('pipHudBtn');
   const souffleurBadgeEl = $('souffleurBadge');
   const souffleurFloatBtn = $('souffleurFloatBtn');
   const toastStackEl = $('toastStack');
@@ -1667,6 +1727,86 @@
     });
     toast.querySelector('[data-act="close"]').addEventListener('click', remove);
     setTimeout(remove, 8000);
+  }
+
+  // ---------------- Mode flottant (HUD par-dessus l'appel) ----------------
+  // Utilise l'API navigateur "Document Picture-in-Picture" (Chrome/Edge
+  // récents) : une vraie petite fenêtre toujours au-dessus des autres
+  // applications (Teams, Zoom...), pas juste au-dessus de l'onglet. On n'y
+  // montre qu'une barre compacte avec la dernière suggestion, qui s'agrandit
+  // pour lire la réponse complète — pas tout le tableau de bord.
+  const pipSupported = 'documentPictureInPicture' in window;
+  let pipWin = null;
+  let pipDot = null, pipTxt = null, pipExpandBtn = null, pipExpandedEl = null;
+  let pipExpanded = false;
+  let pipAnswerObserver = null;
+
+  function setPipExpanded(expanded) {
+    pipExpanded = expanded;
+    if (!pipWin) return;
+    pipExpandedEl.style.display = expanded ? 'block' : 'none';
+    pipExpandBtn.textContent = expanded ? '▴' : '▾';
+    pipWin.resizeTo(420, expanded ? 220 : 64);
+  }
+
+  async function openPipHud() {
+    if (!pipSupported) {
+      setStatus('Mode flottant non disponible sur ce navigateur (utilise Chrome ou Edge récent).', 'warn');
+      return;
+    }
+    pipWin = await documentPictureInPicture.requestWindow({ width: 420, height: 64 });
+    const style = pipWin.document.createElement('style');
+    style.textContent =
+      'body{margin:0;font-family:Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#0d0f16;color:#e8eaf0;overflow:hidden;}' +
+      '.bar{display:flex;align-items:center;gap:10px;padding:10px 12px;cursor:default;}' +
+      '.dot{width:8px;height:8px;border-radius:50%;background:#22d3ee;flex:none;animation:blink 1.4s infinite;}' +
+      '@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}' +
+      '.txt{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;}' +
+      '.exp{flex:none;width:28px;height:28px;border-radius:50%;background:#1f2430;border:none;color:#e8eaf0;font-size:13px;cursor:pointer;}' +
+      '.expanded{display:none;padding:0 14px 12px;font-size:12.5px;line-height:1.5;max-height:150px;overflow-y:auto;border-top:1px solid #1f2430;padding-top:10px;}' +
+      '.expanded .q{color:#9aa2b4;font-size:11px;margin-bottom:6px;}';
+    pipWin.document.head.appendChild(style);
+    pipWin.document.body.innerHTML =
+      '<div class="bar"><span class="dot" id="pipDot"></span><span class="txt" id="pipTxt">En attente de suggestion…</span><button class="exp" id="pipExp">▾</button></div>' +
+      '<div class="expanded" id="pipExpanded"></div>';
+    pipDot = pipWin.document.getElementById('pipDot');
+    pipTxt = pipWin.document.getElementById('pipTxt');
+    pipExpandBtn = pipWin.document.getElementById('pipExp');
+    pipExpandedEl = pipWin.document.getElementById('pipExpanded');
+    pipExpandBtn.addEventListener('click', () => setPipExpanded(!pipExpanded));
+    pipWin.addEventListener('pagehide', () => {
+      pipWin = null;
+      pipExpanded = false;
+      if (pipAnswerObserver) { pipAnswerObserver.disconnect(); pipAnswerObserver = null; }
+      pipHudBtn.textContent = '🪟 Mode flottant';
+      pipHudBtn.classList.remove('danger-active');
+    }, { once: true });
+    pipHudBtn.textContent = '🗙 Fermer le mode flottant';
+    pipHudBtn.classList.add('danger-active');
+  }
+
+  function closePipHud() {
+    if (pipWin) pipWin.close(); // déclenche 'pagehide' ci-dessus, qui remet tout à zéro
+  }
+
+  pipHudBtn.addEventListener('click', () => {
+    if (pipWin) closePipHud(); else openPipHud();
+  });
+
+  // Appelé à chaque nouvelle suggestion (voir maybeSuggest) pour alimenter
+  // la barre flottante avec la question captée, puis la réponse complète
+  // dès qu'elle arrive (observée en direct, sans dupliquer la génération).
+  function feedPipHud(label, trigger, card) {
+    if (!pipWin) return;
+    pipTxt.textContent = '💡 ' + label + ' — ' + trigger.slice(0, 70) + (trigger.length > 70 ? '…' : '');
+    pipExpandedEl.innerHTML = '<div class="q">' + escapeHtml(label) + '</div><div id="pipAnswerTxt">…</div>';
+    const pipAnswerTxt = pipWin.document.getElementById('pipAnswerTxt');
+    if (pipAnswerObserver) pipAnswerObserver.disconnect();
+    const answerEl = card.querySelector('.a');
+    const sync = () => { pipAnswerTxt.textContent = answerEl.innerText || answerEl.textContent || '…'; };
+    sync();
+    pipAnswerObserver = new MutationObserver(sync);
+    pipAnswerObserver.observe(answerEl, { childList: true, subtree: true, characterData: true });
   }
 
   // ---------------- Boutons manuels du souffleur ----------------
@@ -3262,9 +3402,13 @@
         '<button class="secondary small" data-act="retry">🔄 Relancer</button>' +
         '<button class="secondary small" data-act="reformulate">✏️ Reformuler</button>' +
       '</div>';
+    const prevLatest = suggestionsEl.querySelector('.item.is-latest');
+    if (prevLatest) prevLatest.classList.remove('is-latest');
+    card.classList.add('is-latest');
     suggestionsEl.prepend(card);
     notifyNewSuggestion();
     showSouffleurToast(label, trigger, addressed, card);
+    feedPipHud(label, trigger, card);
     const answerEl = card.querySelector('.a');
     const actionsEl = card.querySelector('.item-actions');
 
