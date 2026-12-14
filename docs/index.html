@@ -963,6 +963,18 @@
     qa: '❓ Je pose mes questions',
     mesquestions: null,
   };
+  // Bascule automatique de "Au micro : c'est moi / pas moi" selon la phase,
+  // pour éviter d'avoir à cliquer ce bouton à chaque transition : le
+  // recruteur parle pendant la présentation du poste et les questions-
+  // réponses, l'utilisateur parle pendant son pitch et quand il pose ses
+  // propres questions. Reste un simple point de départ : le bouton reste
+  // cliquable à tout moment si quelqu'un d'autre prend la parole entre-temps.
+  const ENTRETIEN_PHASE_MIC_IS_ME = {
+    presentation: false,
+    pitch: true,
+    qa: false,
+    mesquestions: true,
+  };
   function renderEntretienPhase() {
     if (!entretienPhaseStepsEl) return;
     entretienPhaseStepsEl.innerHTML = ENTRETIEN_PHASES.map((p) =>
@@ -974,6 +986,9 @@
       entretienPhaseBtn.classList.remove('hidden');
     } else {
       entretienPhaseBtn.classList.add('hidden');
+    }
+    if (meetingType === 'entretien' && ENTRETIEN_PHASE_MIC_IS_ME.hasOwnProperty(entretienPhase)) {
+      setMicIsMe(ENTRETIEN_PHASE_MIC_IS_ME[entretienPhase]);
     }
   }
   let daijourDiscussions = []; // {id, name, subject} — gérées par l'utilisateur, persistées en localStorage
@@ -1522,11 +1537,12 @@
   // sont alors attribuées à un intervenant distinct ("Intervenant micro"),
   // renommable comme les autres. Un nouveau clic repasse sur "c'est moi".
   let micIsMe = true;
-  micIsMeBtn.addEventListener('click', () => {
-    micIsMe = !micIsMe;
+  function setMicIsMe(value) {
+    micIsMe = value;
     micIsMeBtn.textContent = micIsMe ? '🙋 Au micro : c\'est moi' : '🙅 Au micro : pas moi';
     micIsMeBtn.classList.toggle('danger-active', !micIsMe);
-  });
+  }
+  micIsMeBtn.addEventListener('click', () => setMicIsMe(!micIsMe));
 
   // ---------------- Onglets Transcription / Infos clés (colonne droite) ----------------
   function setRightColView(view) {
