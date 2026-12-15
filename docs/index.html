@@ -220,7 +220,19 @@
     gap: 20px;
     align-items: start;
   }
-  .live-top-row > .live-pitch-col { flex: 1; }
+  .live-top-row > .live-pitch-col { flex: 1; max-height: 92vh; overflow-y: auto; }
+  /* Titre + étapes + bouton de phase du pitch, collés en haut du bloc
+     pendant que le reste (pitch, questions au recruteur) défile dessous. */
+  .live-pitch-col .pitch-sticky-header {
+    position: sticky;
+    top: -20px;
+    margin: -20px -20px 10px;
+    padding: 20px 20px 10px;
+    background: var(--panel);
+    z-index: 2;
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 8px 12px -8px rgba(0,0,0,.35);
+  }
   /* Le souffleur reste à l'écran même si le pitch (plus long) fait défiler
      la page : il se fixe en haut au lieu de défiler avec le reste. */
   .live-top-row > .live-souffleur-col {
@@ -635,10 +647,16 @@
              sans repliage à cliquer : pendant l'entretien, tout doit être
              visible d'un coup d'œil. -->
         <div class="panel live-pitch-col hidden" id="entretienToolsDetails">
-          <h2 id="livePitchColHeading">🗣️ Mon pitch</h2>
-          <div id="entretienPhaseSteps" class="entretien-phase-steps" style="margin-bottom:8px;"></div>
-          <div class="controls" style="margin-bottom:10px; justify-content:flex-end;">
-            <button id="entretienPhaseBtn" class="secondary small" type="button"></button>
+          <!-- Titre + étapes + bouton de phase restent collés en haut du
+               bloc (sticky) pendant que le reste défile en dessous : on
+               garde toujours les boutons d'étape sous la main, sans avoir
+               à remonter tout en haut de la page. -->
+          <div class="pitch-sticky-header">
+            <h2 id="livePitchColHeading">🗣️ Mon pitch</h2>
+            <div id="entretienPhaseSteps" class="entretien-phase-steps" style="margin-bottom:8px;"></div>
+            <div class="controls" style="margin-bottom:10px; justify-content:flex-end;">
+              <button id="entretienPhaseBtn" class="secondary small" type="button"></button>
+            </div>
           </div>
           <!-- Phase "Mes questions au recruteur" : le pitch n'a plus lieu
                d'être affiché, donc ce bloc passe devant (voir
