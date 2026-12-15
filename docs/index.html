@@ -221,7 +221,14 @@
     align-items: start;
   }
   .live-top-row > .live-pitch-col { flex: 1; }
-  .live-top-row > .live-souffleur-col { flex: 1.2; }
+  /* Le souffleur reste à l'écran même si le pitch (plus long) fait défiler
+     la page : il se fixe en haut au lieu de défiler avec le reste. */
+  .live-top-row > .live-souffleur-col {
+    flex: 1.2;
+    position: sticky;
+    top: 16px;
+    align-self: start;
+  }
   @media (max-width: 900px) { .live-top-row { flex-direction: column; } }
   .live-transcript-collapsed { cursor: default; }
   .live-transcript-collapsed > summary { cursor: pointer; }
