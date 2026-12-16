@@ -3475,6 +3475,21 @@
       // de lire la réponse, sur la fiabilité de ce que dit le souffleur.
       card.classList.add((sources.length && !uncertain) ? 'conf-high' : 'conf-low');
       shortElRef.innerHTML = escapeHtml(shortText) + (uncertain ? ' <span class="badge warn">incertain</span>' : '');
+      // Réunion en anglais : la réponse à dire reste en anglais (c'est la
+      // langue de la réunion), mais on affiche en plus une traduction FR en
+      // dessous pour vérifier qu'on a bien compris avant de la dire à l'oral.
+      // Non bloquant : n'empêche pas d'afficher la suite pendant la traduction.
+      if (lang === 'en') {
+        const frLineEl = document.createElement('div');
+        frLineEl.className = 'hint a-short-fr';
+        frLineEl.style.marginTop = '4px';
+        frLineEl.textContent = '🇫🇷 …';
+        shortElRef.insertAdjacentElement('afterend', frLineEl);
+        translateText(shortText).then((fr) => {
+          frLineEl.textContent = fr && fr.trim() ? ('🇫🇷 ' + fr.trim()) : '';
+          if (!fr || !fr.trim()) frLineEl.remove();
+        }).catch(() => { frLineEl.remove(); });
+      }
       if (meetingType === 'entretien') {
         const trapTip = detectTrapTip(trigger);
         if (trapTip) {
@@ -3508,7 +3523,23 @@
             acc += delta;
             longEl.textContent = acc;
           });
-          if (!acc.trim()) longEl.textContent = '(pas de détail supplémentaire)';
+          if (!acc.trim()) {
+            longEl.textContent = '(pas de détail supplémentaire)';
+          } else if (lang === 'en') {
+            // Même principe que pour la réponse courte : le détail reste en
+            // anglais (langue de la réunion), avec sa traduction FR dessous.
+            const frLongEl = document.createElement('div');
+            frLongEl.className = 'hint a-long-fr';
+            frLongEl.style.marginTop = '4px';
+            frLongEl.textContent = '🇫🇷 …';
+            // À l'intérieur de longEl (pas juste après) pour qu'elle se
+            // cache/réaffiche avec lui via "Réduire/Voir les détails".
+            longEl.appendChild(frLongEl);
+            translateText(acc.trim()).then((fr) => {
+              frLongEl.textContent = fr && fr.trim() ? ('🇫🇷 ' + fr.trim()) : '';
+              if (!fr || !fr.trim()) frLongEl.remove();
+            }).catch(() => { frLongEl.remove(); });
+          }
         } catch (e) {
           longEl.textContent = 'Erreur : ' + e.message;
         }
