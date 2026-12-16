@@ -3824,7 +3824,7 @@
     });
   }
 
-  // ---------------- Streaming + course Groq/Gemini ----------------
+  // ---------------- Streaming Groq (puis Gemini en secours) ----------------
   // Streame la réponse de Groq morceau par morceau (SSE) via onDelta, pour
   // un affichage mot à mot au lieu d'attendre la réponse complète.
   async function streamGroq(key, prompt, model, signal, onDelta) {
@@ -3899,39 +3899,30 @@
     }
   }
 
-  // Lance Groq et Gemini EN PARALLÈLE (streaming) sur le même prompt : dès
-  // que l'un des deux produit son premier morceau, il devient le "gagnant"
-  // (ses morceaux suivants sont affichés via onDelta) et l'autre est annulé
-  // (AbortController) — on garde la latence du plus rapide des deux
-  // fournisseurs au lieu de toujours attendre Groq avant de basculer sur
-  // Gemini seulement en cas d'échec complet.
+  // Essaie Groq en premier — son quota gratuit (8000 tokens/minute) est
+  // bien plus généreux que celui de Gemini (15 requêtes/minute seulement).
+  // Gemini n'est sollicité qu'EN SECOURS, si Groq échoue avant d'avoir
+  // produit le moindre morceau de réponse. Avant, les deux étaient lancés
+  // en parallèle à chaque question et on gardait juste le plus rapide : ça
+  // grillait le quota (très limité) de Gemini en pure perte la plupart du
+  // temps, au lieu de le garder pour les moments où Groq est à court.
+  // Si Groq a déjà commencé à répondre (au moins un morceau reçu) puis
+  // échoue en cours de route, on ne bascule pas sur Gemini pour éviter de
+  // mélanger un début de réponse Groq avec une suite Gemini.
   async function raceStream(groqKey, geminiKey, prompt, groqModel, onDelta) {
-    const runners = [];
-    if (groqKey) runners.push({ name: 'groq', ac: new AbortController(), run: (ac, cb) => streamGroq(groqKey, prompt, groqModel, ac.signal, cb) });
-    if (geminiKey) runners.push({ name: 'gemini', ac: new AbortController(), run: (ac, cb) => streamGemini(geminiKey, prompt, ac.signal, cb) });
-    if (!runners.length) return;
-    let winnerName = null;
-    let lastErr = null;
-    await new Promise((resolve) => {
-      let settled = 0;
-      runners.forEach((r) => {
-        r.run(r.ac, (delta) => {
-          if (!winnerName) {
-            winnerName = r.name;
-            runners.forEach((other) => { if (other !== r) { try { other.ac.abort(); } catch (e) {} } });
-          }
-          if (winnerName === r.name) onDelta(delta);
-        }).then(() => {
-          settled++;
-          if (winnerName === r.name || settled === runners.length) resolve();
-        }).catch((e) => {
-          if (e && e.name !== 'AbortError') lastErr = e;
-          settled++;
-          if (winnerName === r.name || settled === runners.length) resolve();
-        });
-      });
-    });
-    if (!winnerName && lastErr) throw lastErr;
+    if (groqKey) {
+      let gotAnyChunk = false;
+      try {
+        await streamGroq(groqKey, prompt, groqModel, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
+        return;
+      } catch (e) {
+        if (gotAnyChunk || !geminiKey) throw e;
+        // Groq a échoué avant toute réponse : on tente Gemini en secours.
+      }
+    }
+    if (geminiKey) {
+      await streamGemini(geminiKey, prompt, undefined, onDelta);
+    }
   }
 
   // Au-delà d'un certain rythme de questions, Groq peut renvoyer une erreur
@@ -3940,17 +3931,23 @@
   // erreur technique au milieu d'un entretien, on patiente le délai indiqué
   // par Groq (ou 3s par défaut) et on retente automatiquement, en silence.
   function parseGroqRetryDelayMs(message) {
-    const m = /try again in\s*([\d.]+)\s*s/i.exec(message || '');
+    // Groq dit "try again in Xs", Gemini dit "retry in Xs" : les deux formulations
+    // sont reconnues pour ne pas retomber sur le délai par défaut à chaque fois.
+    const m = /(?:try again|retry) in\s*([\d.]+)\s*s/i.exec(message || '');
     return m ? Math.min(Math.ceil(parseFloat(m[1]) * 1000) + 500, 12000) : 3000;
   }
   async function raceStreamWithRetry(groqKey, geminiKey, prompt, groqModel, onDelta, maxRetries) {
-    const retries = typeof maxRetries === 'number' ? maxRetries : 2;
+    // 429 = quota dépassé, 503 = serveur temporairement surchargé ("high
+    // demand") : les deux sont des erreurs passagères qu'on rattrape en
+    // silence par une nouvelle tentative, au lieu de les afficher telles
+    // quelles en pleine réunion.
+    const retries = typeof maxRetries === 'number' ? maxRetries : 3;
     for (let attempt = 0; ; attempt++) {
       try {
         return await raceStream(groqKey, geminiKey, prompt, groqModel, onDelta);
       } catch (e) {
-        const is429 = /HTTP 429/.test((e && e.message) || '');
-        if (!is429 || attempt >= retries) throw e;
+        const isTransient = /HTTP (429|503)/.test((e && e.message) || '');
+        if (!isTransient || attempt >= retries) throw e;
         await new Promise((r) => setTimeout(r, parseGroqRetryDelayMs(e.message)));
       }
     }
