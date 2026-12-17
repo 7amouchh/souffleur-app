@@ -639,7 +639,7 @@
         <div class="status" id="liveStatus"></div>
         <details id="liveHelpDetails" open>
           <summary style="cursor:pointer; color:var(--muted); font-size:12px;">ℹ️ Aide &amp; intervenants</summary>
-          <div class="hint" style="margin-top:6px;">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer. Coupe le micro quand tu n'es pas celui qui parle si une autre personne autour de toi est captée par erreur.</div>
+          <div class="hint" style="margin-top:6px;">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer. Coupe le micro quand tu n'es pas celui qui parle si une autre personne autour de toi est captée par erreur. Si Deepgram confond deux personnes différentes sous le même nom (son système), clique "🔀" sur son nom : à partir de maintenant, tout ce qui est dit sous cette étiquette sera attribué à un nouvel intervenant, à renommer comme les autres.</div>
           <div class="spk-chips" id="speakersLegend"></div>
         </details>
       </div>
@@ -2872,12 +2872,39 @@
   let speakerNames = {}; // speakerKey -> nom choisi par l'utilisateur
   let seenSpeakers = new Set(); // speakerKey déjà affiché dans la légende
   let lowConfOnlyMode = false;
+  // Deepgram réutilise parfois le même indice de diarisation pour deux
+  // personnes différentes (son système) : speakerSplitOverride permet de
+  // dire "à partir de maintenant, cet indice désigne quelqu'un d'autre",
+  // sans toucher aux lignes déjà affichées (qui gardent l'ancienne clé).
+  let speakerSplitOverride = {}; // idx brut -> speakerKey virtuel actif
+  let speakerSplitCounters = {}; // idx brut -> nombre de scissions déjà faites
 
   function defaultLabel(speakerKey) {
     if (speakerKey === 'me') return 'Moi';
     if (speakerKey === 'micOther') return 'Intervenant (micro)';
-    const n = Number(speakerKey.split(':')[1] || 0);
-    return 'Intervenant ' + (n + 1);
+    const rest = (speakerKey.split(':')[1] || '0').split('~');
+    const n = Number(rest[0]) || 0;
+    return 'Intervenant ' + (n + 1) + (rest[1] ? ' (bis ' + rest[1] + ')' : '');
+  }
+  // Clé à utiliser pour un indice de diarisation brut donné, en tenant
+  // compte d'une éventuelle scission demandée par l'utilisateur en cours de
+  // réunion (voir splitSpeaker ci-dessous).
+  function resolveSpeakerKey(idx) {
+    return speakerSplitOverride[idx] || ('other:' + idx);
+  }
+  // "C'est une autre personne à partir de maintenant" : redirige les
+  // PROCHAINS passages de cet indice de diarisation vers un nouvel
+  // intervenant (nouvelle clé), sans rien changer à la transcription déjà
+  // affichée. Réservé aux voix "système" diarisées (other:N) — "Moi" est
+  // garanti par le micro, et "Intervenant (micro)" n'a pas d'indice brut.
+  function splitSpeaker(speakerKey) {
+    if (speakerKey.indexOf('other:') !== 0) return;
+    const idx = Number(speakerKey.split(':')[1].split('~')[0]) || 0;
+    speakerSplitCounters[idx] = (speakerSplitCounters[idx] || 0) + 1;
+    const newKey = 'other:' + idx + '~' + speakerSplitCounters[idx];
+    speakerSplitOverride[idx] = newKey;
+    ensureLegendChip(newKey);
+    setStatus('À partir de maintenant, ce qui est dit sous "' + labelFor(speakerKey) + '" sera attribué à un nouvel intervenant — renomme-le dans la légende.', 'ok');
   }
   function labelFor(speakerKey, names) {
     const map = names || speakerNames;
@@ -2917,6 +2944,18 @@
       chip.addEventListener('click', () => renameSpeaker(speakerKey));
     }
     speakersLegendEl.appendChild(chip);
+    // Bouton de scission, uniquement pour les voix "système" diarisées :
+    // permet de dire "en fait c'est quelqu'un d'autre qui parle maintenant"
+    // quand Deepgram confond deux personnes sous le même indice.
+    if (speakerKey.indexOf('other:') === 0) {
+      const splitBtn = document.createElement('button');
+      splitBtn.type = 'button';
+      splitBtn.className = 'secondary small';
+      splitBtn.textContent = '🔀';
+      splitBtn.title = 'À partir de maintenant, ce qui est dit ici est une autre personne';
+      splitBtn.addEventListener('click', (e) => { e.stopPropagation(); splitSpeaker(speakerKey); });
+      speakersLegendEl.appendChild(splitBtn);
+    }
   }
 
   startBtn.addEventListener('click', () => startMeeting(true));
@@ -3091,7 +3130,7 @@
         const text = alt.transcript || '';
         if (!text) return;
         const idx = dominantSpeakerIndex(alt.words);
-        handleTranscript(text, !!msg.is_final, alt.confidence, 'other:' + idx);
+        handleTranscript(text, !!msg.is_final, alt.confidence, resolveSpeakerKey(idx));
       } catch (e) { /* ignore non-JSON frames */ }
     };
     wsSys.onerror = () => { setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err'); updateListeningIndicator(); };
@@ -3270,6 +3309,8 @@
     speakerNames = (memKey && speakerMemory[memKey]) ? Object.assign({}, speakerMemory[memKey]) : {};
     seenSpeakers = new Set();
     speakersLegendEl.innerHTML = '';
+    speakerSplitOverride = {};
+    speakerSplitCounters = {};
     micMuted = false;
     muteMicBtn.textContent = '🎙️ Couper le micro';
     muteMicBtn.classList.remove('danger-active');
