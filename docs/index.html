@@ -199,6 +199,14 @@
   button.danger-active { background: var(--err); border-color: var(--err); color: #fff; }
   #captureQuestionBtn.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: #fff; animation: pulse-rec 1s infinite; }
   @keyframes pulse-rec { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+  /* Indicateur "toujours à l'écoute" : petit signal discret et permanent
+     confirmant que les sockets Deepgram sont bien ouvertes, sans attendre
+     qu'une suggestion apparaisse pour le savoir. */
+  .listening-indicator { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+  .listening-indicator .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .listening-indicator.on { color: var(--ok); }
+  .listening-indicator.on .dot { animation: pulse-rec 1.4s infinite; }
+  .listening-indicator.err { color: var(--err); }
   button.danger { background: transparent; border: 1px solid #5c2626; color: var(--err); }
   button.small { padding: 5px 10px; font-size: 12px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
@@ -617,6 +625,7 @@
           <button id="micIsMeBtn" class="secondary" type="button" title="À utiliser sans casque : si le micro capte quelqu'un d'autre que toi, dis-le ici.">🙋 Au micro : c'est moi</button>
           <button id="resumeSysAudioBtn" class="secondary hidden" type="button">🔁 Repartager le son système</button>
           <span id="meetingClock" class="meeting-clock" title="Durée de la réunion">00:00</span>
+          <span id="listeningIndicator" class="listening-indicator" title="État de la connexion Deepgram (micro + son système)"><span class="dot"></span><span class="txt">Connexion…</span></span>
           <label style="display:flex; align-items:center; gap:6px; color:var(--text); margin:0;">
             <input type="checkbox" id="translateEnabledLive" style="width:auto;" />
             🌐 Traduire en direct
@@ -812,6 +821,21 @@
         </div>
       </div>
       <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement.</div>
+      <div class="row" style="margin-top:10px;">
+        <div>
+          <label>Clé API 3ᵉ fournisseur (optionnel, compatible OpenAI)</label>
+          <input type="password" id="fallbackKey" placeholder="sk-..." />
+        </div>
+        <div>
+          <label>URL de base (optionnel)</label>
+          <input type="text" id="fallbackBaseUrl" placeholder="https://api.openai.com/v1" />
+        </div>
+        <div>
+          <label>Modèle (optionnel)</label>
+          <input type="text" id="fallbackModel" placeholder="gpt-4o-mini" />
+        </div>
+      </div>
+      <div class="hint">Utilisée UNIQUEMENT si Groq ET Gemini échouent tous les deux (quotas gratuits épuisés en même temps) — pour ta propre clé perso (OpenAI ou tout service compatible OpenAI). Jamais sollicitée en priorité : elle ne coûte rien tant que Groq/Gemini suffisent.</div>
       <div class="row">
         <div>
           <label>Mon prénom (comment on t'appelle en réunion)</label>
@@ -921,6 +945,9 @@
   const deepgramKeyEl = $('deepgramKey');
   const groqKeyEl = $('groqKey');
   const geminiKeyEl = $('geminiKey');
+  const fallbackKeyEl = $('fallbackKey');
+  const fallbackBaseUrlEl = $('fallbackBaseUrl');
+  const fallbackModelEl = $('fallbackModel');
   const contextEl = $('context');
   const myNameInput = $('myNameInput');
   const topicInput = $('topicInput');
@@ -986,6 +1013,20 @@
   const briefingDetailsEl = $('briefingDetails');
   const briefingTextEl = $('briefingText');
   const meetingClockEl = $('meetingClock');
+  const listeningIndicatorEl = $('listeningIndicator');
+  // Reflète l'état réel des sockets Deepgram (pas une simple supposition) :
+  // vert/pulsant si le micro est connecté (le son système est optionnel,
+  // mentionné dans le libellé seulement s'il est actif lui aussi), gris sinon.
+  function updateListeningIndicator() {
+    if (!listeningIndicatorEl) return;
+    const micOpen = !!(wsMic && wsMic.readyState === WebSocket.OPEN);
+    const sysOpen = !!(wsSys && wsSys.readyState === WebSocket.OPEN);
+    const txtEl = listeningIndicatorEl.querySelector('.txt');
+    listeningIndicatorEl.classList.toggle('on', micOpen);
+    txtEl.textContent = micOpen
+      ? (sysOpen ? 'À l\'écoute (micro + son système)' : 'À l\'écoute (micro)')
+      : 'Connexion en pause';
+  }
   const dashboardGlossaryListEl = $('dashboardGlossaryList');
   const dashboardGlossaryTitleEl = $('dashboardGlossaryTitle');
   const viewTranscriptBtn = $('viewTranscriptBtn');
@@ -1355,6 +1396,32 @@
   // Liste, sous les cartes de discussion, toutes les réunions précédentes
   // déjà tenues sur exactement cette même discussion, pour voir d'un coup
   // d'œil ce qui existe déjà avant de démarrer.
+  // Brief pré-réunion : au lieu de ne montrer que la liste brute des
+  // réunions passées sur cette discussion, on fait remonter en premier ce
+  // qui est directement actionnable — la date de la dernière réunion et les
+  // actions encore en attente — pour ne pas avoir à tout relire à chaque
+  // fois qu'on rouvre une discussion récurrente. Purement extractif (pas
+  // d'appel IA) : instantané et sans coût de token.
+  function pendingActionsFromHist(hist) {
+    const out = [];
+    hist.forEach((m) => {
+      (m.actions || []).forEach((a) => { if (!a.done) out.push({ text: a.text, date: m.date }); });
+    });
+    return out;
+  }
+  function preMeetingBriefHtml(hist, discussionName) {
+    if (!hist.length) return '';
+    const d = new Date(hist[0].date).toLocaleDateString('fr-FR');
+    const pending = pendingActionsFromHist(hist);
+    let html = '<div class="hint" style="margin-bottom:8px;">📋 Dernière réunion sur "' + escapeHtml(discussionName) + '" : ' + escapeHtml(d) + '.</div>';
+    if (pending.length) {
+      html += '<div class="item" style="margin-bottom:8px;"><div class="q">⚠️ Actions en attente (' + pending.length + ')</div>' +
+        pending.slice(0, 6).map((p) => '<div class="hint">• ' + escapeHtml(p.text) + '</div>').join('') +
+        (pending.length > 6 ? '<div class="hint">… et ' + (pending.length - 6) + ' autre(s).</div>' : '') +
+        '</div>';
+    }
+    return html;
+  }
   function renderSubjectHistory(discussionName) {
     const hist = loadHistory().filter((m) => subjectMatchesTopic(m.topic, discussionName));
     subjectHistoryWrap.classList.remove('hidden'); // toujours visible, pour confirmer que ça fonctionne
@@ -1363,6 +1430,7 @@
       subjectHistoryListEl.innerHTML = '<div class="hint">Aucune réunion précédente pour l\'instant sur "' + escapeHtml(discussionName) + '".</div>';
       return;
     }
+    subjectHistoryListEl.innerHTML = preMeetingBriefHtml(hist, discussionName);
     hist.forEach((m) => {
       const row = document.createElement('div');
       row.className = 'history-item';
@@ -1543,6 +1611,7 @@
       standardHistoryListEl.innerHTML = '<div class="hint">Aucune réunion précédente pour l\'instant sur "' + escapeHtml(discussionName) + '".</div>';
       return;
     }
+    standardHistoryListEl.innerHTML = preMeetingBriefHtml(hist, discussionName);
     hist.forEach((m) => {
       const row = document.createElement('div');
       row.className = 'history-item';
@@ -1576,6 +1645,9 @@
         deepgramKeyEl.value = cfg.deepgram || '';
         groqKeyEl.value = cfg.groq || '';
         geminiKeyEl.value = cfg.gemini || '';
+        fallbackKeyEl.value = cfg.fallbackKey || '';
+        fallbackBaseUrlEl.value = cfg.fallbackBaseUrl || '';
+        fallbackModelEl.value = cfg.fallbackModel || '';
         contextEl.value = cfg.context || '';
         myNameInput.value = cfg.myName || '';
         entretienCvEl.value = cfg.entretienCv || '';
@@ -1631,6 +1703,9 @@
         deepgram: deepgramKeyEl.value,
         groq: groqKeyEl.value,
         gemini: geminiKeyEl.value,
+        fallbackKey: fallbackKeyEl.value,
+        fallbackBaseUrl: fallbackBaseUrlEl.value,
+        fallbackModel: fallbackModelEl.value,
         context: contextEl.value,
         myName: myNameInput.value,
         entretienCv: entretienCvEl.value,
@@ -1643,7 +1718,7 @@
       }));
     } catch (e) { /* ignore */ }
   }
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, fallbackKeyEl, fallbackBaseUrlEl, fallbackModelEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   // Les deux cases "traduire en direct" (Réglages + vue live) pilotent le même réglage.
   translateEnabledEl.addEventListener('change', () => { translateEnabledLiveEl.checked = translateEnabledEl.checked; });
@@ -1851,7 +1926,11 @@
     const q = freeChatInput.value.trim();
     if (!q) return;
     freeChatInput.value = '';
-    maybeSuggest(q, 'Question libre', false, true);
+    // Une question posée à la main peut porter sur une réunion passée, pas
+    // seulement sur la discussion en cours : on cherche aussi dans tout
+    // l'historique (toutes discussions confondues) et on glisse ce qu'on
+    // trouve dans le contexte, en plus du contexte habituel de la discussion.
+    maybeSuggest(q, 'Question libre', false, true, false, historySearchContext(q));
   }
   freeChatBtn.addEventListener('click', askFreeQuestion);
   freeChatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') askFreeQuestion(); });
@@ -2604,15 +2683,69 @@
     try {
       const answer = await askAI(groqKey, geminiKey, prompt);
       const lines = (answer || '').split('\n').map((l) => l.replace(/^[\s*\d.\-]+/, '').trim()).filter(Boolean);
+      // Chaque question peut être "répondue" à l'oral (en tapant ce qu'on
+      // dirait) puis évaluée par l'IA — pas juste une liste à lire, un
+      // vrai entraînement avec retour, comme demandé.
       practiceQuestionsListEl.innerHTML = lines.length
-        ? '<div class="hint" style="margin-bottom:6px;">Entraîne-toi à voix haute sur ces questions :</div>' +
-          lines.map((q) => '<div class="glossary-term">' + escapeHtml(q) + '</div>').join('')
+        ? '<div class="hint" style="margin-bottom:6px;">Entraîne-toi à voix haute sur ces questions, puis fais-toi évaluer :</div>' +
+          lines.map((q) =>
+            '<div class="item practice-q" data-q="' + encodeURIComponent(q) + '">' +
+              '<div class="q">' + escapeHtml(q) + '</div>' +
+              '<div class="controls" style="margin-top:6px;">' +
+                '<button class="secondary small" data-act="practice-answer" type="button">✍️ Répondre</button>' +
+              '</div>' +
+              '<div class="practice-answer-wrap hidden" style="margin-top:8px;">' +
+                '<textarea class="practice-answer-input" placeholder="Tape ou colle ta réponse telle que tu la dirais à voix haute..." style="min-height:70px;"></textarea>' +
+                '<div class="controls" style="margin-top:6px;">' +
+                  '<button class="secondary small" data-act="practice-eval" type="button">🧭 Évaluer ma réponse (IA)</button>' +
+                '</div>' +
+                '<div class="practice-feedback hint" style="margin-top:6px;"></div>' +
+              '</div>' +
+            '</div>'
+          ).join('')
         : '<div class="hint">Pas de clé Groq/Gemini renseignée.</div>';
     } catch (e) {
       practiceQuestionsListEl.innerHTML = '<div class="hint">Erreur : ' + escapeHtml(e.message) + '</div>';
     }
     genPracticeQuestionsBtn.disabled = false;
     genPracticeQuestionsBtn.textContent = '🎯 Générer des questions probables (IA)';
+  });
+  practiceQuestionsListEl.addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const item = btn.closest('.practice-q');
+    if (!item) return;
+    if (btn.dataset.act === 'practice-answer') {
+      item.querySelector('.practice-answer-wrap').classList.toggle('hidden');
+      return;
+    }
+    if (btn.dataset.act === 'practice-eval') {
+      const question = decodeURIComponent(item.dataset.q);
+      const answerText = item.querySelector('.practice-answer-input').value.trim();
+      const fbEl = item.querySelector('.practice-feedback');
+      if (!answerText) { fbEl.textContent = 'Tape ta réponse avant de l\'évaluer.'; return; }
+      const groqKey = groqKeyEl.value.trim();
+      const geminiKey = geminiKeyEl.value.trim();
+      const jobDesc = entretienJobDescEl.value.trim();
+      btn.disabled = true;
+      fbEl.innerHTML = '<span class="spinner"></span>';
+      const prompt = 'Tu es coach d\'entretien d\'embauche. Voici une question d\'entretien, la fiche de poste visée, ' +
+        'et la réponse d\'un candidat (telle qu\'il la dirait à voix haute).\n' +
+        (jobDesc ? 'Fiche de poste :\n' + jobDesc + '\n\n' : '') +
+        'Question : ' + question + '\n' +
+        'Réponse du candidat : ' + answerText + '\n\n' +
+        'Donne un retour court et concret, en français, sans markdown, en EXACTEMENT 3 lignes :\n' +
+        '1) Si la question est comportementale : ce qui manque dans le format STAR (Situation/Tâche/Action/Résultat), ou "Structure correcte" si rien ne manque.\n' +
+        '2) Un conseil concret sur la clarté/concision.\n' +
+        '3) Un point fort de la réponse à garder.';
+      try {
+        const fb = await askAI(groqKey, geminiKey, prompt);
+        fbEl.textContent = (fb || '').trim() || 'Pas de retour généré.';
+      } catch (err) {
+        fbEl.textContent = 'Erreur : ' + err.message;
+      }
+      btn.disabled = false;
+    }
   });
 
   cardEntretien.addEventListener('click', () => {
@@ -2919,7 +3052,7 @@
     if (!dgKey || !sysStream) return;
     wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
     wsSys.binaryType = 'arraybuffer';
-    wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); };
+    wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); updateListeningIndicator(); };
     wsSys.onmessage = (evt) => {
       try {
         const msg = JSON.parse(evt.data);
@@ -2939,9 +3072,10 @@
         handleTranscript(text, !!msg.is_final, alt.confidence, 'other:' + idx);
       } catch (e) { /* ignore non-JSON frames */ }
     };
-    wsSys.onerror = () => setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err');
+    wsSys.onerror = () => { setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err'); updateListeningIndicator(); };
     wsSys.onclose = () => {
       if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
+      updateListeningIndicator();
     };
   }
 
@@ -2960,6 +3094,7 @@
     wsMic.onopen = () => {
       revealLiveOnce();
       micRecorder = startSourceRecorder(new MediaStream(micStream.getAudioTracks()), wsMic);
+      updateListeningIndicator();
     };
     wsMic.onmessage = (evt) => {
       try {
@@ -2976,9 +3111,10 @@
         handleTranscript(text, !!msg.is_final, alt.confidence, micIsMe ? 'me' : 'micOther');
       } catch (e) { /* ignore non-JSON frames */ }
     };
-    wsMic.onerror = () => setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err');
+    wsMic.onerror = () => { setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err'); updateListeningIndicator(); };
     wsMic.onclose = () => {
       if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (micro) fermée.', 'warn');
+      updateListeningIndicator();
     };
   }
 
@@ -3391,6 +3527,40 @@
     });
     return bestScore >= 0.5 ? best : null;
   }
+  // Recherche libre dans TOUT l'historique (toutes discussions/sujets
+  // confondus), pas seulement celui de la discussion en cours (déjà couvert
+  // par fullAiContext/getDaijourSubjectContext/getStandardDiscussionContext,
+  // qui restent scopés à la discussion sélectionnée). Sert de petit "index"
+  // cherchable sur les résumés de réunions passées : pas une vraie base
+  // vectorielle, mais un score par mots en commun, suffisant pour une
+  // question du type "qu'est-ce qu'on avait dit à ce sujet la dernière
+  // fois ?" posée via la question libre. Volontairement basé sur
+  // loadHistory() directement (pas d'index séparé à maintenir en plus).
+  function searchHistoryByKeywords(query, limit) {
+    const words = normalizeQ(query);
+    if (!words.length) return [];
+    const scored = [];
+    loadHistory().forEach((m) => {
+      const haystack = new Set(normalizeQ((m.topic || '') + ' ' + (m.summary || '')));
+      if (!haystack.size) return;
+      const score = words.filter((w) => haystack.has(w)).length;
+      if (score > 0) scored.push({ m, score });
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit || 3).map((s) => s.m);
+  }
+  function historySearchContext(query) {
+    const matches = searchHistoryByKeywords(query, 3);
+    if (!matches.length) return '';
+    const text = matches.map((m) => {
+      const d = new Date(m.date).toLocaleDateString('fr-FR');
+      const body = (m.summary && m.summary.trim()) || (m.correctedText && m.correctedText.trim()) || '';
+      return '### ' + (m.topic || '(sans titre)') + ' — ' + d + '\n' + capText(body, 800);
+    }).join('\n\n');
+    return 'Recherche dans l\'historique de TOUTES les réunions passées (pas seulement celle-ci), ' +
+      'car la question posée semble s\'y rapporter — utilise ces éléments s\'ils sont pertinents :\n' +
+      capText(text, 2000);
+  }
   function pushQaHistory(question, answer) {
     qaHistory.unshift({ question, answer, date: new Date().toISOString() });
     if (qaHistory.length > 200) qaHistory.length = 200;
@@ -3401,7 +3571,7 @@
   // force=true : déclenchement manuel (bouton) — ignore les anti-rebonds,
   // mais met quand même à jour lastTriggerAt/lastSuggestionAt pour éviter
   // qu'une détection automatique ne reparte juste après dans la foulée.
-  async function maybeSuggest(trigger, label, isKeyword, force, addressed) {
+  async function maybeSuggest(trigger, label, isKeyword, force, addressed, extraContext) {
     const now = Date.now();
     if (isKeyword) {
       if (!force && now - lastTriggerAt < 15000) return;
@@ -3442,7 +3612,7 @@
       actionsEl.classList.add('hidden');
       card.classList.remove('conf-high', 'conf-low');
       const shortElRef = answerEl.querySelector('.a-short');
-      const context = fullAiContext();
+      const context = fullAiContext() + (extraContext ? ('\n\n' + extraContext) : '');
       const groqKey = groqKeyEl.value.trim();
       const geminiKey = geminiKeyEl.value.trim();
       const lang = detectReplyLanguage();
@@ -3824,6 +3994,8 @@
   // Essaie Groq puis, en cas d'échec (clé absente ou erreur même après
   // réessais), bascule sur Gemini — jamais l'inverse d'abandonner sans essayer
   // le second fournisseur juste parce que le premier a renvoyé une erreur.
+  // Si les DEUX gratuits échouent, et seulement dans ce cas, on tente la clé
+  // perso (3ᵉ fournisseur, optionnelle) renseignée dans les réglages.
   async function askAI(groqKey, geminiKey, prompt) {
     let answer = null;
     let lastErr = null;
@@ -3833,8 +4005,76 @@
     if (!answer && geminiKey) {
       try { answer = await askGemini(geminiKey, prompt); } catch (e) { lastErr = e; }
     }
+    if (!answer) {
+      const fbKey = fallbackKeyEl.value.trim();
+      if (fbKey) {
+        try { answer = await askFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt); }
+        catch (e) { lastErr = e; }
+      }
+    }
     if (!answer && lastErr) throw lastErr;
     return answer;
+  }
+
+  const FALLBACK_DEFAULT_BASE_URL = 'https://api.openai.com/v1';
+  const FALLBACK_DEFAULT_MODEL = 'gpt-4o-mini';
+  // Fournisseur de secours "perso" : n'importe quel service exposant une API
+  // compatible OpenAI (OpenAI lui-même, ou un autre service compatible) —
+  // volontairement appelé en DERNIER recours seulement (voir askAI/raceStream),
+  // jamais en priorité, pour ne pas faire dépenser de crédits perso pour rien
+  // tant que les quotas gratuits Groq/Gemini suffisent.
+  async function askFallback(key, baseUrl, model, prompt) {
+    return withRetry(async () => {
+      const res = await fetch((baseUrl || FALLBACK_DEFAULT_BASE_URL).replace(/\/$/, '') + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+        body: JSON.stringify({
+          model: model || FALLBACK_DEFAULT_MODEL,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.4,
+          max_tokens: 400,
+        }),
+      });
+      if (!res.ok) throw new Error('Fallback HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+      const data = await res.json();
+      return data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    });
+  }
+  // Même logique de streaming SSE que streamGroq (format OpenAI identique).
+  async function streamFallback(key, baseUrl, model, prompt, signal, onDelta) {
+    const res = await fetch((baseUrl || FALLBACK_DEFAULT_BASE_URL).replace(/\/$/, '') + '/chat/completions', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+      body: JSON.stringify({
+        model: model || FALLBACK_DEFAULT_MODEL,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.4,
+        max_tokens: 400,
+        stream: true,
+      }),
+    });
+    if (!res.ok) throw new Error('Fallback HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const line = chunk.replace(/^data:\s*/, '').trim();
+        if (!line || line === '[DONE]') continue;
+        try {
+          const json = JSON.parse(line);
+          const delta = json.choices && json.choices[0] && json.choices[0].delta && json.choices[0].delta.content;
+          if (delta) onDelta(delta);
+        } catch (e) { /* ligne SSE incomplète, ignorée */ }
+      }
+    }
   }
 
   async function askGemini(key, prompt) {
@@ -3941,18 +4181,29 @@
   // échoue en cours de route, on ne bascule pas sur Gemini pour éviter de
   // mélanger un début de réponse Groq avec une suite Gemini.
   async function raceStream(groqKey, geminiKey, prompt, groqModel, onDelta) {
+    let gotAnyChunk = false;
     if (groqKey) {
-      let gotAnyChunk = false;
       try {
         await streamGroq(groqKey, prompt, groqModel, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
         return;
       } catch (e) {
-        if (gotAnyChunk || !geminiKey) throw e;
+        if (gotAnyChunk) throw e;
         // Groq a échoué avant toute réponse : on tente Gemini en secours.
       }
     }
     if (geminiKey) {
-      await streamGemini(geminiKey, prompt, undefined, onDelta);
+      try {
+        await streamGemini(geminiKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
+        return;
+      } catch (e) {
+        if (gotAnyChunk) throw e;
+        // Gemini a aussi échoué avant toute réponse : dernier recours, la
+        // clé perso (3ᵉ fournisseur), si elle est renseignée.
+      }
+    }
+    const fbKey = fallbackKeyEl.value.trim();
+    if (fbKey) {
+      await streamFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt, undefined, onDelta);
     }
   }
 
