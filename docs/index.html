@@ -686,6 +686,7 @@
         <div class="souffleur-panel live-souffleur-col" id="souffleurPanel">
           <h2>🗣️ Souffleur <span id="souffleurBadge" class="badge hidden">0</span>
             <button id="pipHudBtn" class="secondary small" type="button" style="margin-left:8px; font-weight:600; text-transform:none; letter-spacing:0;">🪟 Mode flottant</button>
+            <button id="souffleurPauseBtn" class="secondary small" type="button" style="margin-left:8px; font-weight:600; text-transform:none; letter-spacing:0;" title="Coupe les suggestions IA (ne consomme plus de quota Groq/Gemini) — la transcription continue normalement.">⏸️ Mettre en pause</button>
           </h2>
           <div class="controls" style="margin-bottom:8px;">
             <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
@@ -1081,6 +1082,27 @@
   const micIsMeBtn = $('micIsMeBtn');
   const souffleurPanelEl = $('souffleurPanel');
   const pipHudBtn = $('pipHudBtn');
+  const souffleurPauseBtn = $('souffleurPauseBtn');
+  // Pause manuelle du souffleur : coupe TOUTE génération IA (suggestions
+  // auto, question libre, capture, dernier passage, résumé en direct) sans
+  // toucher à la transcription Deepgram — utile quand on sait qu'on n'a pas
+  // besoin d'aide IA pendant un moment et qu'on veut économiser le quota
+  // gratuit Groq/Gemini pour le reste de la réunion.
+  let souffleurPaused = false;
+  function updateSouffleurPauseUI() {
+    souffleurPauseBtn.textContent = souffleurPaused ? '▶️ Reprendre le souffleur' : '⏸️ Mettre en pause';
+    souffleurPauseBtn.classList.toggle('danger-active', souffleurPaused);
+  }
+  souffleurPauseBtn.addEventListener('click', () => {
+    souffleurPaused = !souffleurPaused;
+    updateSouffleurPauseUI();
+    setStatus(
+      souffleurPaused
+        ? 'Souffleur en pause : transcription toujours active, plus aucune génération IA (quota économisé).'
+        : 'Souffleur réactivé.',
+      souffleurPaused ? 'warn' : 'ok'
+    );
+  });
   const souffleurBadgeEl = $('souffleurBadge');
   const souffleurFloatBtn = $('souffleurFloatBtn');
   const toastStackEl = $('toastStack');
@@ -3257,6 +3279,8 @@
     unseenSuggestionCount = 0;
     updateSouffleurBadge();
     souffleurPanelEl.classList.remove('flash');
+    souffleurPaused = false;
+    updateSouffleurPauseUI();
     resumeSysAudioBtn.classList.add('hidden');
     meetingLanguage = meetingLanguageEl.value || 'multi';
     meetingLanguageLiveEl.value = meetingLanguage;
@@ -3572,6 +3596,12 @@
   // mais met quand même à jour lastTriggerAt/lastSuggestionAt pour éviter
   // qu'une détection automatique ne reparte juste après dans la foulée.
   async function maybeSuggest(trigger, label, isKeyword, force, addressed, extraContext) {
+    if (souffleurPaused) {
+      // Déclenchement manuel (bouton) pendant la pause : on prévient plutôt
+      // que de laisser l'utilisateur croire que ça n'a rien fait.
+      if (force) setStatus('Souffleur en pause — clique "▶️ Reprendre le souffleur" pour avoir une réponse.', 'warn');
+      return;
+    }
     const now = Date.now();
     if (isKeyword) {
       if (!force && now - lastTriggerAt < 15000) return;
@@ -3864,6 +3894,7 @@
 
   // ---------------- "Points abordés" / "Questions à poser" (résumé en direct) ----------------
   function maybeUpdateMeetingPulse() {
+    if (souffleurPaused) return;
     const newLines = finalizedLines.length - lastPulseLineCount;
     if (newLines < PULSE_MIN_NEW_LINES) return;
     if (Date.now() - lastPulseAt < PULSE_MIN_INTERVAL_MS) return;
