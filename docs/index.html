@@ -4257,7 +4257,9 @@
     if (groqKey) {
       try {
         await streamGroq(groqKey, prompt, groqModel, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
-        return;
+        if (gotAnyChunk) return;
+        // Groq a répondu sans erreur mais sans aucun texte (réponse vide,
+        // filtrée...) : on tente quand même Gemini au lieu d'abandonner.
       } catch (e) {
         if (gotAnyChunk) throw e;
         // Groq a échoué avant toute réponse : on tente Gemini en secours.
@@ -4266,7 +4268,8 @@
     if (geminiKey) {
       try {
         await streamGemini(geminiKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
-        return;
+        if (gotAnyChunk) return;
+        // Pareil : Gemini a répondu vide, on tente le dernier recours.
       } catch (e) {
         if (gotAnyChunk) throw e;
         // Gemini a aussi échoué avant toute réponse : dernier recours, la
