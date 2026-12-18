@@ -485,22 +485,70 @@
   }
   .stat-tile .n { font-size: 20px; font-weight: 700; }
   .stat-tile .l { font-size: 12px; color: var(--muted); }
+
+  /* Barre de statut globale (toutes pages) */
+  .status-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .status-chip {
+    display: inline-flex; align-items: center; gap: 5px; background: var(--input-bg);
+    border: 1px solid var(--border); border-radius: 999px; padding: 4px 11px;
+    font-size: 12px; color: var(--muted); cursor: default;
+  }
+  .status-chip.clickable { cursor: pointer; }
+  .status-chip.ok { color: #22c55e; }
+  .status-chip.warn { color: #f59e0b; }
+
+  /* Recherche globale (sidebar) */
+  .sidebar-search { position: relative; margin: 2px 0 10px; }
+  .sidebar-search input {
+    width: 100%; background: var(--input-bg); border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; padding: 7px 10px; font-size: 13px;
+  }
+  #globalSearchResults {
+    position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20;
+    background: var(--panel-bg, var(--input-bg)); border: 1px solid var(--border); border-radius: 10px;
+    max-height: 320px; overflow-y: auto; box-shadow: 0 8px 24px rgba(0,0,0,.35);
+  }
+  #globalSearchResults .res-group { padding: 6px 10px 2px; font-size: 11px; text-transform: uppercase; color: var(--muted); }
+  #globalSearchResults .res-item {
+    display: block; width: 100%; text-align: left; background: none; border: none; color: var(--text);
+    padding: 7px 10px; font-size: 13px; cursor: pointer; border-radius: 0;
+  }
+  #globalSearchResults .res-item:hover { background: var(--input-bg); }
+  #globalSearchResults .res-empty { padding: 10px; font-size: 13px; color: var(--muted); }
+
+  /* Changelog */
+  #changelogPopover {
+    position: absolute; bottom: 90px; left: 14px; right: 14px; z-index: 20;
+    background: var(--panel-bg, var(--input-bg)); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; font-size: 12px; max-height: 260px; overflow-y: auto;
+  }
+  #changelogPopover .cl-v { font-weight: 700; margin-top: 8px; }
+  #changelogPopover .cl-v:first-child { margin-top: 0; }
+  #changelogPopover ul { margin: 4px 0 0; padding-left: 16px; color: var(--muted); }
 </style>
 </head>
 <body>
 <div class="app-shell">
   <nav class="sidebar">
     <div class="sidebar-logo"><span class="logo-badge">🗣️</span> Souffleur</div>
+    <div class="sidebar-search">
+      <input type="text" id="globalSearchInput" placeholder="🔍 Rechercher partout..." autocomplete="off" />
+      <div id="globalSearchResults" class="hidden"></div>
+    </div>
     <button id="tabMeetingBtn" class="sidebar-link active">📡 Réunion</button>
     <button id="tabHistoryBtn" class="sidebar-link">🗂️ Historique</button>
     <button id="tabSettingsBtn" class="sidebar-link">⚙️ Réglages</button>
     <div class="sidebar-footer">
+      <button class="secondary small" id="exportAllBtn" type="button">⬇️ Tout exporter</button>
+      <button class="secondary small" id="changelogBtn" type="button">ℹ️ Nouveautés</button>
+      <div id="changelogPopover" class="hidden"></div>
       <button class="secondary small" id="themeToggleBtn" type="button">☀️ Clair</button>
     </div>
   </nav>
   <div class="main-area">
   <div class="wrap">
   <div class="sub" style="margin-top:0;">Capture l'audio système de ce PC (partage d'écran) + ton micro sur 2 canaux séparés, transcrit en direct. Rien à installer.</div>
+  <div id="globalStatusBar" class="status-bar"></div>
 
   <div id="tabMeeting">
     <!-- ===== SETUP WIZARD (écrans séparés, comme le mobile) ===== -->
@@ -1113,6 +1161,12 @@
   const downloadAudioLink = $('downloadAudioLink');
   const noAudioHint = $('noAudioHint');
   const themeToggleBtn = $('themeToggleBtn');
+  const globalSearchInput = $('globalSearchInput');
+  const globalSearchResultsEl = $('globalSearchResults');
+  const globalStatusBarEl = $('globalStatusBar');
+  const exportAllBtn = $('exportAllBtn');
+  const changelogBtn = $('changelogBtn');
+  const changelogPopoverEl = $('changelogPopover');
   const audioPlayerEl = $('audioPlayer');
   const playbackRateBtn = $('playbackRateBtn');
   const lowConfOnlyBtn = $('lowConfOnlyBtn');
@@ -1794,6 +1848,7 @@
         driveToken: driveTokenEl.value,
       }));
     } catch (e) { /* ignore */ }
+    renderGlobalStatusBar();
   }
   [deepgramKeyEl, groqKeyEl, geminiKeyEl, fallbackKeyEl, fallbackBaseUrlEl, fallbackModelEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
@@ -4940,6 +4995,7 @@
     const hist = loadHistory();
     hist.unshift(entry);
     saveHistoryList(hist);
+    renderGlobalStatusBar();
   }
   function deleteMeetingFromHistory(id) {
     const hist = loadHistory().filter((m) => m.id !== id);
@@ -5102,6 +5158,146 @@
       item.appendChild(detail);
       historyListEl.appendChild(item);
     });
+    renderGlobalStatusBar();
+  }
+
+  // ---------------- Barre de statut globale (visible sur toutes les pages) ----------------
+  function renderGlobalStatusBar() {
+    if (!globalStatusBarEl) return;
+    const hist = loadHistory();
+    const pending = hist.reduce((acc, m) => acc + (m.actions || []).filter((a) => !a.done).length, 0);
+    const aiActive = groqKeyEl.value.trim() ? 'Groq' : (geminiKeyEl.value.trim() ? 'Gemini' : (fallbackKeyEl.value.trim() ? '3ᵉ fournisseur' : null));
+    const chips = [];
+    chips.push(
+      '<span class="status-chip ' + (lfsFileHandle ? 'ok' : '') + '">' +
+      (lfsFileHandle ? '💾 Fichier connecté' : '💾 Non connecté') + '</span>'
+    );
+    chips.push(
+      '<span class="status-chip ' + (aiActive ? 'ok' : 'warn') + '">' +
+      (aiActive ? '🤖 IA active : ' + aiActive : '🤖 Aucune clé IA') + '</span>'
+    );
+    chips.push(
+      '<span class="status-chip clickable' + (pending > 0 ? ' warn' : '') + '" id="statusPendingChip" title="Voir dans l\'historique">' +
+      '✅ ' + pending + ' action' + (pending > 1 ? 's' : '') + ' en attente</span>'
+    );
+    globalStatusBarEl.innerHTML = chips.join('');
+    const pendingChip = $('statusPendingChip');
+    if (pendingChip) {
+      pendingChip.addEventListener('click', () => { tabHistoryBtn.click(); });
+    }
+  }
+
+  // ---------------- Recherche globale (historique + glossaire + discussions) ----------------
+  function runGlobalSearch(qRaw) {
+    const q = qRaw.trim().toLowerCase();
+    if (q.length < 2) { globalSearchResultsEl.classList.add('hidden'); globalSearchResultsEl.innerHTML = ''; return; }
+    const hist = loadHistory();
+    const histMatches = hist.filter((m) =>
+      (m.topic || '').toLowerCase().includes(q) ||
+      (m.summary || '').toLowerCase().includes(q) ||
+      (m.lines || []).some((l) => (l.text || '').toLowerCase().includes(q))
+    ).slice(0, 6);
+    const glossMatches = glossary.filter((g) =>
+      g.term.toLowerCase().includes(q) || (g.def || '').toLowerCase().includes(q)
+    ).slice(0, 6);
+    const discMatches = standardDiscussions.filter((d) => d.name.toLowerCase().includes(q)).slice(0, 6);
+
+    let html = '';
+    if (histMatches.length) {
+      html += '<div class="res-group">Réunions</div>';
+      histMatches.forEach((m) => {
+        html += '<button type="button" class="res-item" data-kind="hist" data-id="' + escapeHtml(m.id) + '">' + escapeHtml(m.topic || '(sans titre)') + '</button>';
+      });
+    }
+    if (glossMatches.length) {
+      html += '<div class="res-group">Glossaire</div>';
+      glossMatches.forEach((g) => {
+        html += '<button type="button" class="res-item" data-kind="gloss">' + escapeHtml(g.term) + '</button>';
+      });
+    }
+    if (discMatches.length) {
+      html += '<div class="res-group">Discussions</div>';
+      discMatches.forEach((d) => {
+        html += '<button type="button" class="res-item" data-kind="disc">' + escapeHtml(d.name) + '</button>';
+      });
+    }
+    if (!html) html = '<div class="res-empty">Aucun résultat pour "' + escapeHtml(qRaw.trim()) + '".</div>';
+    globalSearchResultsEl.innerHTML = html;
+    globalSearchResultsEl.classList.remove('hidden');
+    globalSearchResultsEl.querySelectorAll('[data-kind="hist"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        tabHistoryBtn.click();
+        globalSearchResultsEl.classList.add('hidden');
+        globalSearchInput.value = '';
+        setTimeout(() => {
+          const match = [...historyListEl.children].find((el) => el.querySelector('.title')?.textContent.includes(btn.textContent));
+          if (match) { match.scrollIntoView({ behavior: 'smooth', block: 'center' }); match.querySelector('.hidden')?.classList.remove('hidden'); }
+        }, 50);
+      });
+    });
+    globalSearchResultsEl.querySelectorAll('[data-kind="gloss"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        tabSettingsBtn.click();
+        globalSearchResultsEl.classList.add('hidden');
+        globalSearchInput.value = '';
+        setTimeout(() => glossaryListEl.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+      });
+    });
+    globalSearchResultsEl.querySelectorAll('[data-kind="disc"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        tabMeetingBtn.click();
+        globalSearchResultsEl.classList.add('hidden');
+        globalSearchInput.value = '';
+      });
+    });
+  }
+  if (globalSearchInput) {
+    globalSearchInput.addEventListener('input', () => runGlobalSearch(globalSearchInput.value));
+    document.addEventListener('click', (ev) => {
+      if (!ev.target.closest('.sidebar-search')) globalSearchResultsEl.classList.add('hidden');
+    });
+  }
+
+  // ---------------- Nouveautés (changelog statique) ----------------
+  const CHANGELOG = [
+    ['Déc. 2026', ['Écran de réglages réorganisé en 2 colonnes', 'Bouton Supprimer dans l\'historique', 'Barre de statut, recherche globale, export complet']],
+    ['Déc. 2026', ['Animations d\'interface (cartes, écoute, transitions)', 'Bouton ▶ pour réécouter un passage audio exact', 'Retranscription complète via Whisper (option)']],
+    ['Nov. 2026', ['Correction automatique de la transcription par IA', 'Mémoire des intervenants d\'une réunion à l\'autre']],
+  ];
+  if (changelogBtn) {
+    changelogBtn.addEventListener('click', () => {
+      const open = !changelogPopoverEl.classList.contains('hidden');
+      if (open) { changelogPopoverEl.classList.add('hidden'); return; }
+      changelogPopoverEl.innerHTML = CHANGELOG.map(([ver, items]) =>
+        '<div class="cl-v">' + escapeHtml(ver) + '</div><ul>' + items.map((i) => '<li>' + escapeHtml(i) + '</li>').join('') + '</ul>'
+      ).join('');
+      changelogPopoverEl.classList.remove('hidden');
+    });
+    document.addEventListener('click', (ev) => {
+      if (!ev.target.closest('#changelogPopover') && ev.target !== changelogBtn) changelogPopoverEl.classList.add('hidden');
+    });
+  }
+
+  // ---------------- Export complet (config sans clés + glossaire + discussions + historique) ----------------
+  if (exportAllBtn) {
+    exportAllBtn.addEventListener('click', () => {
+      const bundle = {
+        exportedAt: new Date().toISOString(),
+        note: 'Les clés API ne sont jamais incluses dans cet export, pour ta sécurité. L\'audio des réunions (gardé séparément dans le navigateur) n\'est pas inclus non plus.',
+        myName: myNameInput.value,
+        glossary,
+        standardDiscussions,
+        standardKb,
+        history: loadHistory(),
+      };
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'souffleur-export-' + new Date().toISOString().slice(0, 10) + '.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
   }
 
   // ---------------- Sauvegarde locale sur fichier (File System Access API) ----------------
@@ -5172,6 +5368,7 @@
     if (state === 'connected') lfsStatusEl.textContent = '✅ Connecté à "' + name + '" — dernière sauvegarde : ' + (extra || new Date()).toLocaleTimeString('fr-FR');
     if (state === 'needs-permission') lfsStatusEl.textContent = '🔒 Fichier "' + name + '" connu mais l\'accès doit être reconfirmé (sécurité du navigateur, une fois par session).';
     if (state === 'error') lfsStatusEl.textContent = '⚠️ Erreur de sauvegarde sur "' + name + '" : ' + (extra || '');
+    renderGlobalStatusBar();
   }
   async function lfsWriteNow() {
     if (!lfsFileHandle) return;
@@ -5272,6 +5469,7 @@
   mergeGlossary(SEED_GLOSSARY);
   showStep();
   initLocalFileSync();
+  renderGlobalStatusBar();
   // Synchronise automatiquement au chargement si Drive est déjà configuré,
   // pour que le glossaire soit prêt sans clic manuel à chaque session.
   if (driveConfig()) performDriveSync();
