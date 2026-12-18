@@ -15,6 +15,7 @@
     --muted: #9aa2b4;
     --accent: #7c5cff;
     --accent-2: #22d3ee;
+    --tr-color: #60a5fa;
     --souffleur: #7c5cff;
     --souffleur-bg: #15101f;
     --souffleur-border: #2a2440;
@@ -317,7 +318,7 @@
   .tline .spk { font-weight: 700; margin-right: 6px; }
   .tline .spk.me { color: var(--accent); }
   .interim { color: var(--muted); font-style: italic; }
-  .tr-line { color: var(--muted); font-style: italic; font-size: 13px; margin: -2px 0 6px 20px; }
+  .tr-line { color: var(--tr-color); font-style: italic; font-size: 13px; margin: -2px 0 6px 20px; }
   .spk-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
   .spk-chip {
     display: inline-flex; align-items: center; gap: 4px;
@@ -631,9 +632,15 @@
           </div>
 
         </div>
-        <label>Sujet / titre</label>
-        <input type="text" id="topicInput" placeholder="Ex : Point archi du jeudi" />
-        <details id="notesDetails" style="margin-top:8px;">
+        <!-- Champ gardé mais masqué : sa valeur est toujours renseignée
+             automatiquement (nom de la discussion choisie, voir
+             suggestRecurringTitle) et ne nécessite donc plus de champ
+             visible — elle reste utilisée partout ailleurs dans le code. -->
+        <div class="hidden">
+          <label>Sujet / titre</label>
+          <input type="text" id="topicInput" placeholder="Ex : Point archi du jeudi" />
+        </div>
+        <details id="notesDetails" style="margin-top:0;">
           <summary style="cursor:pointer; color:var(--muted); font-size:13px;">+ Notes de préparation / contexte (optionnel)</summary>
           <textarea id="context" style="margin-top:6px;" placeholder="Colle ici ce que tu as préparé pour cette réunion : sujets, chiffres clés, points d'attention..."></textarea>
         </details>
@@ -1326,6 +1333,24 @@
   function currentDiscussionKey() {
     return (meetingType === 'daijour' ? selectedDaijourDiscussion : selectedStandardDiscussion) || topicInput.value.trim();
   }
+  // ---------------- Notes de préparation / contexte, PAR discussion ----------------
+  // Avant : un seul champ de notes partagé par toutes les réunions (les
+  // notes d'une discussion restaient affichées, sans rapport, sur la
+  // suivante). Maintenant : mémorisées séparément pour chaque discussion et
+  // rechargées automatiquement à la sélection.
+  let discussionNotes = {}; // { [discussionKey]: texte }
+  function loadDiscussionNotes() {
+    try { discussionNotes = JSON.parse(localStorage.getItem('souffleur_web_discussion_notes') || '{}'); }
+    catch (e) { discussionNotes = {}; }
+  }
+  function saveDiscussionNotes() {
+    try { localStorage.setItem('souffleur_web_discussion_notes', JSON.stringify(discussionNotes)); } catch (e) {}
+  }
+  function applyNotesForCurrentDiscussion() {
+    const key = currentDiscussionKey();
+    contextEl.value = (key && discussionNotes[key]) || '';
+    notesDetailsEl.open = !!contextEl.value.trim();
+  }
   function saveSpeakerMemory() {
     try { localStorage.setItem('souffleur_web_speaker_memory', JSON.stringify(speakerMemory)); } catch (e) {}
   }
@@ -1481,6 +1506,7 @@
       card.addEventListener('click', () => {
         selectedDaijourDiscussion = item.name;
         topicInput.value = suggestRecurringTitle(item.name);
+        applyNotesForCurrentDiscussion();
         discussionCardsEl.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
         card.classList.add('selected');
         if (subjects.length > 1) {
@@ -1509,6 +1535,7 @@
     selectedDaijourDiscussion = name;
     selectedDaijourSubjects = subject ? [subject] : [];
     topicInput.value = name;
+    applyNotesForCurrentDiscussion();
     discussionCardsEl.querySelectorAll('.card').forEach((c) => {
       if (c.querySelector('h4').textContent === name) c.classList.add('selected');
     });
@@ -1607,6 +1634,7 @@
   async function selectStandardDiscussion(name) {
     selectedStandardDiscussion = name;
     topicInput.value = suggestRecurringTitle(name);
+    applyNotesForCurrentDiscussion();
     standardDiscussionCardsEl.querySelectorAll('.card').forEach((c) => {
       c.classList.toggle('selected', c.querySelector('h4').textContent === name);
     });
@@ -1682,8 +1710,11 @@
       saveStandardDiscussions();
       delete standardKb[name];
       saveStandardKb();
+      delete discussionNotes[name];
+      saveDiscussionNotes();
       selectedStandardDiscussion = '';
       topicInput.value = '';
+      applyNotesForCurrentDiscussion();
       standardKbWrap.classList.add('hidden');
       standardHistoryWrap.classList.add('hidden');
       standardDeleteWrap.hidden = true;
@@ -1778,8 +1809,11 @@
         fallbackKeyEl.value = cfg.fallbackKey || '';
         fallbackBaseUrlEl.value = cfg.fallbackBaseUrl || '';
         fallbackModelEl.value = cfg.fallbackModel || '';
-        contextEl.value = cfg.context || '';
-        if (contextEl.value.trim()) notesDetailsEl.open = true;
+        // Les notes de préparation sont maintenant mémorisées PAR discussion
+        // (voir discussionNotes / applyNotesForCurrentDiscussion) et non plus
+        // comme un champ global partagé par toutes les réunions : on ne
+        // restaure donc plus ici cfg.context, pour éviter d'afficher les
+        // notes d'une ancienne discussion au démarrage, avant toute sélection.
         myNameInput.value = cfg.myName || '';
         entretienCvEl.value = cfg.entretienCv || '';
         entretienJobDescEl.value = cfg.entretienJobDesc || '';
@@ -1852,6 +1886,13 @@
   }
   [deepgramKeyEl, groqKeyEl, geminiKeyEl, fallbackKeyEl, fallbackBaseUrlEl, fallbackModelEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
+  contextEl.addEventListener('change', () => {
+    const key = currentDiscussionKey();
+    if (!key) return;
+    const val = contextEl.value.trim();
+    if (val) discussionNotes[key] = contextEl.value; else delete discussionNotes[key];
+    saveDiscussionNotes();
+  });
   // Les deux cases "traduire en direct" (Réglages + vue live) pilotent le même réglage.
   translateEnabledEl.addEventListener('change', () => { translateEnabledLiveEl.checked = translateEnabledEl.checked; });
   translateEnabledLiveEl.addEventListener('change', () => {
@@ -1867,6 +1908,7 @@
     meetingLanguageEl.value = meetingLanguage;
     setStatus('Changement de langue en cours...', 'warn');
     connectDeepgramSockets();
+    if (revealedLive) layoutLiveScreenForMeetingType();
   });
 
   // ---------------- Couper le micro (en direct) ----------------
@@ -1988,7 +2030,10 @@
       setStatus('Mode flottant non disponible sur ce navigateur (utilise Chrome ou Edge récent).', 'warn');
       return;
     }
-    pipWin = await documentPictureInPicture.requestWindow({ width: 420, height: 64 });
+    // Ouvre directement à la taille "dépliée" : comme la réponse s'affiche
+    // désormais toujours en entier, autant éviter le petit saut de taille
+    // de la fenêtre à l'arrivée de la première suggestion.
+    pipWin = await documentPictureInPicture.requestWindow({ width: 420, height: 220 });
     const style = pipWin.document.createElement('style');
     style.textContent =
       'body{margin:0;font-family:Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#0d0f16;color:#e8eaf0;overflow:hidden;}' +
@@ -2008,6 +2053,7 @@
     pipExpandBtn = pipWin.document.getElementById('pipExp');
     pipExpandedEl = pipWin.document.getElementById('pipExpanded');
     pipExpandBtn.addEventListener('click', () => setPipExpanded(!pipExpanded));
+    setPipExpanded(true); // cohérent avec la taille d'ouverture, déjà "dépliée"
     pipWin.addEventListener('pagehide', () => {
       pipWin = null;
       pipExpanded = false;
@@ -2041,6 +2087,9 @@
     sync();
     pipAnswerObserver = new MutationObserver(sync);
     pipAnswerObserver.observe(answerEl, { childList: true, subtree: true, characterData: true });
+    // La réponse complète s'affiche directement, sans clic sur ▾ : c'est
+    // tout l'intérêt du mode flottant pendant une réunion.
+    setPipExpanded(true);
   }
 
   // ---------------- Boutons manuels du souffleur ----------------
@@ -3121,7 +3170,11 @@
   // transcription à gauche, souffleur à droite, toutes les deux visibles en
   // permanence (transcription non repliable).
   function layoutLiveScreenForMeetingType() {
-    if (meetingType === 'entretien') {
+    // Réunion en français (Entretien, ou n'importe quel type si la langue
+    // choisie est "Français uniquement") : la transcription est secondaire,
+    // on la repasse en bas, repliée. En anglais ou en Auto, elle reste la
+    // colonne principale épinglée à gauche (comportement d'origine).
+    if (meetingType === 'entretien' || meetingLanguage === 'fr') {
       if (rightColPanelEl.previousElementSibling !== liveTopRowEl) {
         liveTopRowEl.insertAdjacentElement('afterend', rightColPanelEl);
       }
@@ -5126,7 +5179,7 @@
         (m.correctedText ? '<div class="hint"><b>Transcription corrigée</b></div><div style="margin-bottom:8px; white-space:pre-wrap;">' + escapeHtml(m.correctedText) + '</div>' : '') +
         '<div class="hint"><b>Transcription brute</b></div><div style="white-space:pre-wrap;">' + m.lines.map((l) =>
           escapeHtml(labelFor(l.speakerKey, m.speakerNames) + ': ' + l.text) +
-          (l.tr ? '<br><span style="color:var(--muted); font-style:italic;">' + escapeHtml(l.tr) + '</span>' : '')
+          (l.tr ? '<br><span style="color:var(--tr-color); font-style:italic;">' + escapeHtml(l.tr) + '</span>' : '')
         ).join('<br>') + '</div>' +
         (m.hasAudio
           ? '<div class="hint" style="margin-top:8px;"><b>Enregistrement audio</b></div>' +
@@ -5500,6 +5553,7 @@
     };
   })();
 
+  loadDiscussionNotes();
   loadConfig();
   mergeDaijourDiscussions(SEED_DAIJOUR_DISCUSSIONS);
   mergeGlossary(SEED_GLOSSARY);
