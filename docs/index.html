@@ -582,6 +582,19 @@
   #globalSearchResults .res-item-where { color: var(--accent); font-weight: 600; }
   #globalSearchResults mark.search-hit { background: rgba(124, 92, 255, 0.35); color: inherit; border-radius: 3px; padding: 0 1px; }
 
+  /* Surlignage "façon Word" quand on ouvre une réunion depuis la recherche
+     globale : toutes les occurrences surlignées + navigation précédent/
+     suivant entre elles, comme Ctrl+F dans Word. */
+  mark.search-hit { background: rgba(124, 92, 255, 0.3); color: inherit; border-radius: 3px; padding: 0 1px; }
+  mark.search-hit.active { background: #f5a524; color: #1a1300; }
+  .hist-search-nav {
+    position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px;
+    background: var(--panel-bg, var(--item-bg)); border: 1px solid var(--border); border-radius: 8px;
+    padding: 5px 8px; margin-bottom: 8px; font-size: 12px;
+  }
+  .hist-search-count { color: var(--muted); margin-right: 2px; }
+  .hist-search-nav button { padding: 2px 8px; }
+
   /* Changelog */
   #changelogPopover {
     position: absolute; bottom: 90px; left: 14px; right: 14px; z-index: 20;
@@ -5729,7 +5742,7 @@
         }
       });
       const detail = document.createElement('div');
-      detail.className = 'hidden';
+      detail.className = 'hidden hist-detail';
       detail.style.marginTop = '8px';
       detail.innerHTML =
         '<div class="hint"><b>Résumé</b></div><div style="margin-bottom:8px; white-space:pre-wrap;">' + escapeHtml(m.summary || '(aucun)') + '</div>' +
@@ -5854,6 +5867,78 @@
     if (!esc) return escapedText;
     return escapedText.replace(new RegExp('(' + esc + ')', 'ig'), '<mark class="search-hit">$1</mark>');
   }
+  // Surlignage de TOUTES les occurrences du terme dans une réunion ouverte
+  // depuis la recherche globale, façon "Rechercher" de Word : on marche sur
+  // les nœuds de texte (jamais sur le HTML brut, pour ne pas casser les
+  // balises existantes), on enveloppe chaque occurrence dans <mark>, puis on
+  // ajoute une petite barre "x / N" avec précédent/suivant pour naviguer.
+  function highlightOccurrencesInElement(root, qRaw) {
+    const q = (qRaw || '').trim();
+    if (!q) return 0;
+    const re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    const textNodes = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement && node.parentElement.closest('mark.search-hit')) continue;
+      textNodes.push(node);
+    }
+    let count = 0;
+    textNodes.forEach((tn) => {
+      const text = tn.nodeValue;
+      re.lastIndex = 0;
+      if (!re.test(text)) return;
+      re.lastIndex = 0;
+      const frag = document.createDocumentFragment();
+      let lastIndex = 0;
+      let m;
+      while ((m = re.exec(text))) {
+        if (m.index > lastIndex) frag.appendChild(document.createTextNode(text.slice(lastIndex, m.index)));
+        const mark = document.createElement('mark');
+        mark.className = 'search-hit';
+        mark.textContent = m[0];
+        frag.appendChild(mark);
+        count++;
+        lastIndex = m.index + m[0].length;
+      }
+      if (lastIndex < text.length) frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+      tn.parentNode.replaceChild(frag, tn);
+    });
+    return count;
+  }
+  function showHistorySearchNav(detailEl, qRaw) {
+    const old = detailEl.querySelector('.hist-search-nav');
+    if (old) old.remove();
+    detailEl.querySelectorAll('mark.search-hit').forEach((mk) => mk.classList.remove('active'));
+    highlightOccurrencesInElement(detailEl, qRaw);
+    const marks = [...detailEl.querySelectorAll('mark.search-hit')];
+    if (!marks.length) return;
+    const nav = document.createElement('div');
+    nav.className = 'hist-search-nav';
+    nav.innerHTML =
+      '<span class="hist-search-count"></span>' +
+      '<button type="button" class="secondary small" data-nav="prev" title="Occurrence précédente">‹</button>' +
+      '<button type="button" class="secondary small" data-nav="next" title="Occurrence suivante">›</button>' +
+      '<button type="button" class="secondary small" data-nav="close" title="Fermer la recherche">✕</button>';
+    detailEl.insertBefore(nav, detailEl.firstChild);
+    let idx = 0;
+    const countEl = nav.querySelector('.hist-search-count');
+    function goTo(i) {
+      marks.forEach((mk) => mk.classList.remove('active'));
+      idx = (i + marks.length) % marks.length;
+      marks[idx].classList.add('active');
+      marks[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+      countEl.textContent = (idx + 1) + ' / ' + marks.length;
+    }
+    nav.querySelector('[data-nav="prev"]').addEventListener('click', (ev) => { ev.stopPropagation(); goTo(idx - 1); });
+    nav.querySelector('[data-nav="next"]').addEventListener('click', (ev) => { ev.stopPropagation(); goTo(idx + 1); });
+    nav.querySelector('[data-nav="close"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      marks.forEach((mk) => mk.replaceWith(document.createTextNode(mk.textContent)));
+      nav.remove();
+    });
+    goTo(0);
+  }
   function runGlobalSearch(qRaw) {
     const q = qRaw.trim().toLowerCase();
     if (q.length < 2) { globalSearchResultsEl.classList.add('hidden'); globalSearchResultsEl.innerHTML = ''; return; }
@@ -5920,12 +6005,21 @@
     globalSearchResultsEl.classList.remove('hidden');
     globalSearchResultsEl.querySelectorAll('[data-kind="hist"]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const qForHighlight = globalSearchInput.value.trim();
         tabHistoryBtn.click();
         globalSearchResultsEl.classList.add('hidden');
         globalSearchInput.value = '';
         setTimeout(() => {
           const match = historyListEl.querySelector('[data-meeting-id="' + CSS.escape(btn.dataset.id) + '"]');
-          if (match) { match.scrollIntoView({ behavior: 'smooth', block: 'center' }); match.querySelector('.hidden')?.classList.remove('hidden'); }
+          if (!match) return;
+          match.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const detailEl = match.querySelector('.hist-detail');
+          if (detailEl) {
+            detailEl.classList.remove('hidden');
+            // On attend le prochain tick pour laisser le scroll démarrer
+            // avant de recentrer sur la première occurrence surlignée.
+            setTimeout(() => showHistorySearchNav(detailEl, qForHighlight), 150);
+          }
         }, 50);
       });
     });
