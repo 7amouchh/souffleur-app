@@ -731,8 +731,10 @@
         <div class="transcript-view" id="finalizeTranscript"></div>
         <div class="controls">
           <button class="secondary small" id="autoCorrectBtn">Corriger automatiquement (IA)</button>
+          <button class="secondary small hidden" id="reTranscribeBtn" type="button" title="Réécoute l'enregistrement complet de la réunion (plus fiable que la correction texte seule, qui ne réécoute jamais le son)">🎙️ Retranscrire depuis l'audio (IA)</button>
           <button class="secondary small" id="lowConfOnlyBtn">Afficher uniquement les lignes incertaines</button>
         </div>
+        <div class="hint">🎙️ Retranscrire depuis l'audio réécoute vraiment l'enregistrement (plus fiable pour les mots mal entendus), mais ne distingue pas les intervenants — contrairement à la correction texte qui garde le découpage par personne.</div>
         <div class="controls" style="margin-top:6px;">
           <input type="text" id="bulkFindInput" placeholder="Mot mal transcrit" style="flex:1; min-width:120px;" />
           <input type="text" id="bulkReplaceInput" placeholder="Mot correct" style="flex:1; min-width:120px;" />
@@ -1040,6 +1042,7 @@
   const finalizeView = $('finalizeView');
   const finalizeTranscriptEl = $('finalizeTranscript');
   const autoCorrectBtn = $('autoCorrectBtn');
+  const reTranscribeBtn = $('reTranscribeBtn');
   const correctedTextEl = $('correctedText');
   const summaryTextEl = $('summaryText');
   const genSummaryBtn = $('genSummaryBtn');
@@ -2853,6 +2856,7 @@
   let captureQuestionArmed = false;
   let captureQuestionTimeoutId = null;
   let meetingStartedAt = 0;
+  let recordingStartedAt = 0;
   // "Points abordés" / "Questions à poser" : résumé régénéré périodiquement
   // (pas à chaque phrase, pour ne pas multiplier les appels IA) pendant la
   // réunion, à partir de toute la transcription depuis le début.
@@ -2997,6 +3001,7 @@
     liveView.classList.remove('hidden');
     setStatus('Connecté à Deepgram. Transcription en cours...', 'ok');
     meetingStartedAt = Date.now();
+    recordingStartedAt = 0;
     lastPulseAt = 0;
     lastPulseLineCount = 0;
     mentionedGlossaryTerms = [];
@@ -3034,6 +3039,7 @@
     const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
     mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
     mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
+    recordingStartedAt = Date.now();
     mediaRecorder.start(250);
   }
 
@@ -3396,7 +3402,8 @@
     if (interimDivs[speakerKey]) { interimDivs[speakerKey].remove(); interimDivs[speakerKey] = null; }
 
     const conf = typeof confidence === 'number' ? confidence : 1;
-    const lineData = { text, speakerKey, confidence: conf };
+    const tSec = recordingStartedAt ? Math.max(0, Math.round((Date.now() - recordingStartedAt) / 1000)) : null;
+    const lineData = { text, speakerKey, confidence: conf, tSec };
     const lineIdx = finalizedLines.push(lineData) - 1;
 
     const line = document.createElement('div');
@@ -4361,6 +4368,20 @@
       const div = document.createElement('div');
       div.className = 'tline' + (line.confidence < 0.6 ? ' lowconf' : '');
       div.dataset.idx = idx;
+      if (line.tSec != null && currentAudioBlob) {
+        const seekBtn = document.createElement('button');
+        seekBtn.type = 'button';
+        seekBtn.className = 'secondary small';
+        seekBtn.textContent = '▶';
+        seekBtn.title = 'Réécouter ce passage dans l\'enregistrement, pour corriger toi-même à l\'oreille';
+        seekBtn.style.marginRight = '6px';
+        seekBtn.addEventListener('click', () => {
+          audioPlayerEl.currentTime = Math.max(0, line.tSec - 1);
+          audioPlayerEl.play();
+          audioPlayerEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        div.appendChild(seekBtn);
+      }
       const spk = document.createElement('span');
       spk.className = 'spk' + (line.speakerKey === 'me' ? ' me' : '');
       spk.dataset.spkKey = line.speakerKey;
@@ -4466,12 +4487,14 @@
       audioPlayerEl.classList.remove('hidden');
       playbackRateBtn.textContent = '1x';
       playbackRateBtn.classList.remove('hidden');
+      reTranscribeBtn.classList.remove('hidden');
     } else {
       currentAudioBlob = null;
       downloadAudioLink.classList.add('hidden');
       noAudioHint.classList.remove('hidden');
       audioPlayerEl.classList.add('hidden');
       playbackRateBtn.classList.add('hidden');
+      reTranscribeBtn.classList.add('hidden');
     }
 
     finalizeView.classList.remove('hidden');
@@ -4519,6 +4542,59 @@
     correctedTextEl.classList.remove('hidden');
     autoCorrectBtn.disabled = false;
     autoCorrectBtn.textContent = 'Corriger automatiquement (IA)';
+  });
+
+  // Retranscription depuis l'audio réel (Whisper via Groq), contrairement à
+  // "Corriger automatiquement" qui ne fait que relire le texte déjà transcrit
+  // par Deepgram sans jamais réécouter le son — donc incapable de rattraper
+  // un mot que Deepgram a mal entendu dès le départ.
+  reTranscribeBtn.addEventListener('click', async () => {
+    const groqKey = groqKeyEl.value.trim();
+    if (!groqKey) {
+      correctedTextEl.value = 'Il faut une clé Groq (Réglages) pour retranscrire depuis l\'audio — Whisper n\'est disponible que via Groq ici.';
+      correctedTextEl.classList.remove('hidden');
+      return;
+    }
+    if (!currentAudioBlob) return;
+    const MAX_BYTES = 24 * 1024 * 1024; // marge sous la limite de 25 Mo de l'API Whisper/Groq
+    if (currentAudioBlob.size > MAX_BYTES) {
+      correctedTextEl.value = 'Enregistrement trop long pour être envoyé à Whisper en une fois (' +
+        Math.round(currentAudioBlob.size / 1024 / 1024) + ' Mo, limite ~24 Mo). ' +
+        'Télécharge l\'audio et retranscris-le par morceaux via un autre outil si besoin.';
+      correctedTextEl.classList.remove('hidden');
+      return;
+    }
+    reTranscribeBtn.disabled = true;
+    reTranscribeBtn.textContent = 'Retranscription en cours (peut prendre 1-2 min)...';
+    try {
+      const glossaryHint = glossary.length ? glossaryToText(glossary) : '';
+      const form = new FormData();
+      form.append('file', currentAudioBlob, 'reunion.webm');
+      form.append('model', 'whisper-large-v3-turbo');
+      form.append('response_format', 'json');
+      if (glossaryHint) form.append('prompt', glossaryHint.slice(0, 1000));
+      const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + groqKey },
+        body: form,
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error('HTTP ' + res.status +
+          (res.status === 413 ? ' (enregistrement trop volumineux pour Whisper)' : '') +
+          (errText ? ' — ' + errText.slice(0, 200) : ''));
+      }
+      const data = await res.json();
+      const text = (data.text || '').trim();
+      correctedTextEl.value = text || 'Whisper n\'a renvoyé aucun texte.';
+      correctionOk = !!text;
+    } catch (e) {
+      correctedTextEl.value = 'Erreur lors de la retranscription audio : ' + e.message;
+      correctionOk = false;
+    }
+    correctedTextEl.classList.remove('hidden');
+    reTranscribeBtn.disabled = false;
+    reTranscribeBtn.textContent = '🎙️ Retranscrire depuis l\'audio (IA)';
   });
 
   lowConfOnlyBtn.addEventListener('click', () => {
