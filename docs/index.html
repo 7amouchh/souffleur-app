@@ -690,7 +690,7 @@
           <label>Sujet / titre</label>
           <input type="text" id="topicInput" placeholder="Ex : Point archi du jeudi" />
         </div>
-        <details id="notesDetails" style="margin-top:0;">
+        <details id="notesDetails" style="margin-top:0;" open>
           <summary style="cursor:pointer; color:var(--muted); font-size:13px;">+ Notes de préparation / contexte (optionnel)</summary>
           <textarea id="context" style="margin-top:6px;" placeholder="Colle ici ce que tu as préparé pour cette réunion : sujets, chiffres clés, points d'attention..."></textarea>
         </details>
@@ -744,7 +744,7 @@
         </div>
         <div class="status" id="status">Au démarrage avec le son système, choisis "Tout l'écran" et coche "Partager l'audio système" dans la fenêtre Chrome.</div>
 
-        <details id="advancedSetupDetails" style="margin-top:14px;">
+        <details id="advancedSetupDetails" style="margin-top:14px;" open>
           <summary id="advancedSetupSummary" style="cursor:pointer; color:var(--muted); font-size:13px;">⚙️ Options avancées</summary>
           <div class="checklist-item" style="margin-top:8px;">
             <span>Mots-clés déclencheurs</span>
@@ -1482,7 +1482,7 @@
   function applyNotesForCurrentDiscussion() {
     const key = currentDiscussionKey();
     contextEl.value = (key && discussionNotes[key]) || '';
-    notesDetailsEl.open = !!contextEl.value.trim();
+    notesDetailsEl.open = true; // toujours visible, plutôt que repliée quand il n'y a pas encore de notes
     renderStartChecklist();
   }
   function saveSpeakerMemory() {
