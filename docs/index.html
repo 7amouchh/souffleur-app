@@ -2984,6 +2984,21 @@
   let captureQuestionTimeoutId = null;
   let meetingStartedAt = 0;
   let recordingStartedAt = 0;
+  let lastNetworkErrorAt = 0;
+  function markNetworkIssue() { lastNetworkErrorAt = Date.now(); renderGlobalStatusBar(); }
+  function todayKey() { return new Date().toISOString().slice(0, 10); }
+  function loadApiUsage() {
+    try {
+      const raw = JSON.parse(localStorage.getItem('souffleur_web_api_usage') || '{}');
+      return raw.date === todayKey() ? raw : { date: todayKey(), groq: 0, gemini: 0, fallback: 0 };
+    } catch (e) { return { date: todayKey(), groq: 0, gemini: 0, fallback: 0 }; }
+  }
+  function bumpApiUsage(provider) {
+    const u = loadApiUsage();
+    u[provider] = (u[provider] || 0) + 1;
+    try { localStorage.setItem('souffleur_web_api_usage', JSON.stringify(u)); } catch (e) {}
+    renderGlobalStatusBar();
+  }
   // "Points abordés" / "Questions à poser" : résumé régénéré périodiquement
   // (pas à chaque phrase, pour ne pas multiplier les appels IA) pendant la
   // réunion, à partir de toute la transcription depuis le début.
@@ -4390,22 +4405,26 @@
   async function raceStream(groqKey, geminiKey, prompt, groqModel, onDelta) {
     let gotAnyChunk = false;
     if (groqKey) {
+      bumpApiUsage('groq');
       try {
         await streamGroq(groqKey, prompt, groqModel, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
         if (gotAnyChunk) return;
         // Groq a répondu sans erreur mais sans aucun texte (réponse vide,
         // filtrée...) : on tente quand même Gemini au lieu d'abandonner.
       } catch (e) {
+        if (e instanceof TypeError) markNetworkIssue(); // échec réseau (pas une erreur HTTP de l'API)
         if (gotAnyChunk) throw e;
         // Groq a échoué avant toute réponse : on tente Gemini en secours.
       }
     }
     if (geminiKey) {
+      bumpApiUsage('gemini');
       try {
         await streamGemini(geminiKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
         if (gotAnyChunk) return;
         // Pareil : Gemini a répondu vide, on tente le dernier recours.
       } catch (e) {
+        if (e instanceof TypeError) markNetworkIssue();
         if (gotAnyChunk) throw e;
         // Gemini a aussi échoué avant toute réponse : dernier recours, la
         // clé perso (3ᵉ fournisseur), si elle est renseignée.
@@ -4413,7 +4432,13 @@
     }
     const fbKey = fallbackKeyEl.value.trim();
     if (fbKey) {
-      await streamFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt, undefined, onDelta);
+      bumpApiUsage('fallback');
+      try {
+        await streamFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt, undefined, onDelta);
+      } catch (e) {
+        if (e instanceof TypeError) markNetworkIssue();
+        throw e;
+      }
     }
   }
 
@@ -5168,6 +5193,17 @@
     const pending = hist.reduce((acc, m) => acc + (m.actions || []).filter((a) => !a.done).length, 0);
     const aiActive = groqKeyEl.value.trim() ? 'Groq' : (geminiKeyEl.value.trim() ? 'Gemini' : (fallbackKeyEl.value.trim() ? '3ᵉ fournisseur' : null));
     const chips = [];
+    const online = navigator.onLine;
+    const recentNetIssue = Date.now() - lastNetworkErrorAt < 60000;
+    let connLabel = '🌐 Connexion OK', connClass = 'ok';
+    if (!online) { connLabel = '🔌 Hors ligne'; connClass = 'warn'; }
+    else if (recentNetIssue) { connLabel = '⚠️ Problème de connexion API'; connClass = 'warn'; }
+    chips.push('<span class="status-chip ' + connClass + '" title="État de la connexion réseau et des derniers appels IA">' + connLabel + '</span>');
+    const usage = loadApiUsage();
+    chips.push(
+      '<span class="status-chip" title="Nombre de requêtes IA envoyées aujourd\'hui (indicatif, pas un quota exact)">' +
+      '📊 Groq ' + (usage.groq || 0) + ' · Gemini ' + (usage.gemini || 0) + '</span>'
+    );
     chips.push(
       '<span class="status-chip ' + (lfsFileHandle ? 'ok' : '') + '">' +
       (lfsFileHandle ? '💾 Fichier connecté' : '💾 Non connecté') + '</span>'
@@ -5469,6 +5505,8 @@
   mergeGlossary(SEED_GLOSSARY);
   showStep();
   initLocalFileSync();
+  window.addEventListener('online', renderGlobalStatusBar);
+  window.addEventListener('offline', renderGlobalStatusBar);
   renderGlobalStatusBar();
   // Synchronise automatiquement au chargement si Drive est déjà configuré,
   // pour que le glossaire soit prêt sans clic manuel à chaque session.
