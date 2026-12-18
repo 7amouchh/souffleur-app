@@ -109,6 +109,17 @@
     padding-left: 9px;
   }
   html[data-theme="light"] .sidebar .sidebar-link.active { color: var(--accent); }
+  /* Sous-liens sous "⚙️ Réglages" : accès direct à chacune des 4 catégories
+     de la page Réglages, sans avoir à cliquer dedans puis sur l'onglet. */
+  .sidebar-subnav { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 2px 14px; }
+  .sidebar-sublink {
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px;
+    background: transparent; color: var(--muted); border: none; font-size: 12.5px; font-weight: 500;
+    text-align: left; width: 100%; cursor: pointer; transition: background .15s ease, color .15s ease;
+  }
+  .sidebar-sublink:hover:not(.active) { background: var(--input-bg); color: var(--text); }
+  .sidebar-sublink.active { background: var(--selected-bg); color: #c9bbff; font-weight: 600; }
+  html[data-theme="light"] .sidebar-sublink.active { color: var(--accent); }
   .sidebar-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
   .main-area { flex: 1 1 auto; min-width: 0; }
   .wrap { max-width: none; margin: 0; padding: 24px 32px 80px; }
@@ -589,6 +600,12 @@
     <button id="tabMeetingBtn" class="sidebar-link active">📡 Réunion</button>
     <button id="tabHistoryBtn" class="sidebar-link">🗂️ Historique</button>
     <button id="tabSettingsBtn" class="sidebar-link">⚙️ Réglages</button>
+    <div class="sidebar-subnav">
+      <button class="sidebar-sublink" type="button" data-settings-cat="essentiel">🔑 Essentiel</button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="sauvegarde">💾 Sauvegarde</button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="live">🎥 Pendant la réunion</button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="connaissances">📚 Connaissances</button>
+    </div>
     <div class="sidebar-footer">
       <button class="secondary small" id="exportAllBtn" type="button">⬇️ Tout exporter</button>
       <button class="secondary small" id="changelogBtn" type="button">ℹ️ Nouveautés</button>
@@ -1006,6 +1023,7 @@
           <option value="recent">↕ Tri : Plus récentes</option>
           <option value="oldest">↕ Tri : Plus anciennes</option>
         </select>
+        <button class="secondary small" id="cleanOrphanHistoryBtn" type="button" title="Supprime les réunions dont la discussion n'existe plus (ex : anciens tests supprimés avant que ce nettoyage automatique n'existe)">🧹 Nettoyer les orphelines</button>
       </div>
       <div class="controls" style="margin-bottom:6px;">
         <input type="text" id="historySmartSearchInput" placeholder="🧠 Poser une question sur tout ton historique (ex : qu'est-ce qu'on avait dit sur le budget ?)" style="flex:1; min-width:200px;" />
@@ -1292,6 +1310,7 @@
   const historyStatsEl = $('historyStats');
   const historyFilterDiscussionEl = $('historyFilterDiscussion');
   const historySortOrderEl = $('historySortOrder');
+  const cleanOrphanHistoryBtn = $('cleanOrphanHistoryBtn');
   const historySmartSearchInputEl = $('historySmartSearchInput');
   const historySmartSearchBtn = $('historySmartSearchBtn');
   const historySmartSearchAnswerEl = $('historySmartSearchAnswer');
@@ -5519,6 +5538,34 @@
     toDelete.forEach((m) => deleteAudioRecording(m.id));
     renderHistory();
   }
+  // Nettoyage des réunions "orphelines" : des entrées d'historique restées
+  // d'anciens tests/discussions supprimés AVANT que deleteHistoryByTopic()
+  // (ci-dessus) n'existe — à l'époque, supprimer une discussion ne
+  // supprimait pas ses réunions dans l'historique. Un seul clic au lieu de
+  // devoir les supprimer une par une avec le 🗑 de chaque réunion.
+  function cleanOrphanHistory() {
+    const validNames = new Set(
+      [...daijourDiscussions, ...standardDiscussions].map((d) => (d.name || '').toLowerCase())
+    );
+    const hist = loadHistory();
+    const orphans = hist.filter((m) => !validNames.has((m.topic || '').toLowerCase()));
+    if (!orphans.length) {
+      setStatus('Aucune réunion orpheline trouvée.', 'ok');
+      return;
+    }
+    const names = [...new Set(orphans.map((m) => m.topic || '(sans titre)'))];
+    const ok = confirm(
+      'Supprimer définitivement ' + orphans.length + ' réunion(s) de l\'historique dont la discussion n\'existe plus (' +
+      names.join(', ') + ') ?'
+    );
+    if (!ok) return;
+    const kept = hist.filter((m) => validNames.has((m.topic || '').toLowerCase()));
+    saveHistoryList(kept);
+    orphans.forEach((m) => deleteAudioRecording(m.id));
+    renderHistory();
+    setStatus(orphans.length + ' réunion(s) orpheline(s) supprimée(s).', 'ok');
+  }
+  cleanOrphanHistoryBtn.addEventListener('click', cleanOrphanHistory);
 
   // ---------------- Audio des réunions passées (IndexedDB) ----------------
   // Le localStorage ne peut pas stocker de gros fichiers binaires : les
@@ -5898,14 +5945,22 @@
 
   // ---------------- Catégories de la page Réglages (onglets verticaux) ----------------
   const settingsCatBtns = document.querySelectorAll('.settings-cat-btn');
+  const sidebarSettingsSublinks = document.querySelectorAll('.sidebar-sublink');
   function setSettingsCat(cat) {
     document.querySelectorAll('.settings-cat-panel').forEach((p) => {
       p.classList.toggle('hidden', p.dataset.settingsCat !== cat);
     });
     settingsCatBtns.forEach((b) => b.classList.toggle('active', b.dataset.cat === cat));
+    sidebarSettingsSublinks.forEach((b) => b.classList.toggle('active', b.dataset.settingsCat === cat));
     try { localStorage.setItem('souffleur_web_settings_cat', cat); } catch (e) {}
   }
   settingsCatBtns.forEach((b) => b.addEventListener('click', () => setSettingsCat(b.dataset.cat)));
+  // Sous-liens de la sidebar : amènent directement sur la bonne catégorie,
+  // depuis n'importe quel onglet (Réunion, Historique...).
+  sidebarSettingsSublinks.forEach((b) => b.addEventListener('click', () => {
+    showTab(tabSettingsBtn, tabSettings);
+    setSettingsCat(b.dataset.settingsCat);
+  }));
   let savedSettingsCat = 'essentiel';
   try { savedSettingsCat = localStorage.getItem('souffleur_web_settings_cat') || 'essentiel'; } catch (e) {}
   setSettingsCat(savedSettingsCat);
