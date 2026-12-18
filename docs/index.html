@@ -492,6 +492,10 @@
   .settings-cat-btn.active { background: var(--selected-bg); color: var(--text); border-color: var(--accent); }
   .history-month-header { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 6px; }
   .history-month-header:first-child { margin-top: 0; }
+  .glossary-hit { background: rgba(124, 92, 255, 0.28); color: inherit; border-radius: 4px; padding: 0 2px; cursor: help; }
+  .start-checklist { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 13px; }
+  .start-checklist-item { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  .start-checklist-item.ok { color: var(--text); }
   .stat-tile .n { font-size: 20px; font-weight: 700; }
   .stat-tile .l { font-size: 12px; color: var(--muted); }
 
@@ -692,6 +696,7 @@
       <div class="panel" id="stepChecklist">
         <details open>
         <summary class="section-summary">Prêt à démarrer</summary>
+        <div id="startChecklist" class="start-checklist"></div>
         <div class="controls">
           <button id="startBtn">🖥️ Démarrer avec le son système (partage d'écran)</button>
           <span class="hint" style="cursor:help;" title="Le partage d'écran est la seule façon dont un navigateur peut capter le son d'une appli comme Teams (limitation du navigateur, pas un choix de l'app). Ton micro et le son système sont envoyés à Deepgram sur 2 canaux séparés : ça permet de distinguer fiablement « Moi » des autres intervenants, sans calibration nécessaire.">ⓘ</span>
@@ -814,6 +819,10 @@
             <div id="briefingText" class="hint" style="white-space:pre-wrap; margin-top:6px;"></div>
           </details>
           <div id="meetingPulse" class="hint" style="margin-top:10px;">Résumé en direct : pas encore assez de contenu pour résumer.</div>
+          <details id="recentFeedDetails" class="hidden" style="margin-top:10px;">
+            <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🕐 Les 5 dernières minutes</summary>
+            <div id="recentFeed" class="hint" style="margin-top:6px;"></div>
+          </details>
         </div>
       </div>
 
@@ -922,6 +931,11 @@
           <option value="oldest">↕ Tri : Plus anciennes</option>
         </select>
       </div>
+      <div class="controls" style="margin-bottom:6px;">
+        <input type="text" id="historySmartSearchInput" placeholder="🧠 Poser une question sur tout ton historique (ex : qu'est-ce qu'on avait dit sur le budget ?)" style="flex:1; min-width:200px;" />
+        <button class="secondary small" id="historySmartSearchBtn" type="button">Demander à l'IA</button>
+      </div>
+      <div id="historySmartSearchAnswer" class="hidden" style="margin-bottom:12px;"></div>
       <div id="historyList"><div class="hint">Aucune réunion enregistrée pour l'instant.</div></div>
     </div>
   </div>
@@ -1075,6 +1089,7 @@
   const deepgramKeyEl = $('deepgramKey');
   const groqKeyEl = $('groqKey');
   const geminiKeyEl = $('geminiKey');
+  const startChecklistEl = $('startChecklist');
   const fallbackKeyEl = $('fallbackKey');
   const fallbackBaseUrlEl = $('fallbackBaseUrl');
   const fallbackModelEl = $('fallbackModel');
@@ -1165,6 +1180,8 @@
   const transcriptViewEl = $('transcriptView');
   const glossaryViewEl = $('glossaryView');
   const meetingPulseEl = $('meetingPulse');
+  const recentFeedDetailsEl = $('recentFeedDetails');
+  const recentFeedEl = $('recentFeed');
   const setupView = $('setupView');
   const liveView = $('liveView');
   const finalizeView = $('finalizeView');
@@ -1187,6 +1204,9 @@
   const historyStatsEl = $('historyStats');
   const historyFilterDiscussionEl = $('historyFilterDiscussion');
   const historySortOrderEl = $('historySortOrder');
+  const historySmartSearchInputEl = $('historySmartSearchInput');
+  const historySmartSearchBtn = $('historySmartSearchBtn');
+  const historySmartSearchAnswerEl = $('historySmartSearchAnswer');
   const keywordChipsEl = $('keywordChips');
   const newKeywordInput = $('newKeywordInput');
   const addKeywordBtn = $('addKeywordBtn');
@@ -1375,6 +1395,7 @@
     const key = currentDiscussionKey();
     contextEl.value = (key && discussionNotes[key]) || '';
     notesDetailsEl.open = !!contextEl.value.trim();
+    renderStartChecklist();
   }
   function saveSpeakerMemory() {
     try { localStorage.setItem('souffleur_web_speaker_memory', JSON.stringify(speakerMemory)); } catch (e) {}
@@ -1909,7 +1930,23 @@
       }));
     } catch (e) { /* ignore */ }
     renderGlobalStatusBar();
+    renderStartChecklist();
   }
+  // Petite checklist juste au-dessus des boutons "Démarrer", pour voir d'un
+  // coup d'œil si l'essentiel est en place avant de lancer la réunion
+  // (n'empêche jamais de démarrer, c'est juste informatif).
+  function renderStartChecklist() {
+    if (!startChecklistEl) return;
+    const items = [
+      { ok: !!deepgramKeyEl.value.trim(), label: 'Clé Deepgram renseignée' },
+      { ok: !!(groqKeyEl.value.trim() || geminiKeyEl.value.trim()), label: 'Clé IA (Groq/Gemini) active' },
+      { ok: !!topicInput.value.trim(), label: 'Discussion sélectionnée' },
+    ];
+    startChecklistEl.innerHTML = items
+      .map((it) => '<div class="start-checklist-item' + (it.ok ? ' ok' : '') + '">' + (it.ok ? '✅' : '⚠️') + ' ' + escapeHtml(it.label) + '</div>')
+      .join('');
+  }
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl].forEach((el) => el.addEventListener('input', renderStartChecklist));
   [deepgramKeyEl, groqKeyEl, geminiKeyEl, fallbackKeyEl, fallbackBaseUrlEl, fallbackModelEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   contextEl.addEventListener('change', () => {
@@ -2099,6 +2136,16 @@
     if (pipWin) closePipHud(); else openPipHud();
   });
 
+  // "Mode digest" : version 3-6 mots d'un texte, calculée sans appel IA
+  // (gratuit, instantané) pour un coup d'œil ultra-rapide dans la barre
+  // repliée du PiP, pendant que la réponse complète reste dans la partie
+  // dépliée en dessous.
+  function digestText(text, maxWords) {
+    const words = (text || '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return '';
+    const n = maxWords || 6;
+    return words.slice(0, n).join(' ') + (words.length > n ? '…' : '');
+  }
   // Appelé à chaque nouvelle suggestion (voir maybeSuggest) pour alimenter
   // la barre flottante avec la question captée, puis la réponse complète
   // dès qu'elle arrive (observée en direct, sans dupliquer la génération).
@@ -2109,7 +2156,14 @@
     const pipAnswerTxt = pipWin.document.getElementById('pipAnswerTxt');
     if (pipAnswerObserver) pipAnswerObserver.disconnect();
     const answerEl = card.querySelector('.a');
-    const sync = () => { pipAnswerTxt.textContent = answerEl.innerText || answerEl.textContent || '…'; };
+    const sync = () => {
+      const full = answerEl.innerText || answerEl.textContent || '';
+      pipAnswerTxt.textContent = full || '…';
+      // Dès que la réponse commence à arriver, la barre repliée bascule du
+      // rappel de la question captée vers un digest de la réponse elle-même
+      // (plus utile pour un coup d'œil rapide quand le PiP est replié).
+      if (full.trim()) pipTxt.textContent = '💡 ' + digestText(full, 6);
+    };
     sync();
     pipAnswerObserver = new MutationObserver(sync);
     pipAnswerObserver.observe(answerEl, { childList: true, subtree: true, characterData: true });
@@ -2164,6 +2218,7 @@
     clearInterval(meetingClockIntervalId);
     meetingClockIntervalId = setInterval(() => {
       meetingClockEl.textContent = formatClock(Date.now() - meetingStartedAt);
+      renderRecentFeed(); // fait glisser la fenêtre des "5 dernières minutes" même sans nouvelle ligne
     }, 1000);
   }
   function stopMeetingClock() {
@@ -2216,6 +2271,28 @@
     ).join('');
   }
 
+  // Surligne dans la transcription live les termes du glossaire personnel
+  // mentionnés, avec leur définition en infobulle native (title) — en plus
+  // du panneau "Infos clés" existant qui les liste à part, pour les voir
+  // directement au fil du texte sans changer d'onglet.
+  function highlightGlossaryHtml(text) {
+    const escaped = escapeHtml(text);
+    if (!glossary.length) return escaped;
+    let html = escaped;
+    glossary
+      .filter((g) => g.term && g.term.trim())
+      .sort((a, b) => b.term.length - a.term.length)
+      .forEach((g) => {
+        const term = g.term.trim();
+        const esc = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp('(^|[^\\p{L}])(' + esc + ')(?=[^\\p{L}]|$)', 'giu');
+        html = html.replace(re, (m, pre, match) => {
+          const title = g.def ? ' title="' + escapeHtml(g.def).replace(/"/g, '&quot;') + '"' : '';
+          return pre + '<mark class="glossary-hit"' + title + '>' + match + '</mark>';
+        });
+      });
+    return html;
+  }
   // ---------------- Glossaire personnel ----------------
   // Format texte compatible avec le glossaire de l'appli mobile :
   // "- **terme** : définition" (pour une éventuelle synchro Drive).
@@ -3229,6 +3306,8 @@
     mentionedGlossaryTerms = [];
     startMeetingClock();
     renderDashboardGlossary();
+    recentFeedDetailsEl.classList.add('hidden');
+    recentFeedEl.innerHTML = '';
     // Bloc "Outils Entretien" : un seul show/hide pour tout le groupe (pitch
     // + questions à poser), pour une interface homogène avec Standard/
     // Daijour qui n'ont simplement pas ce bloc du tout.
@@ -3638,7 +3717,9 @@
     spk.textContent = labelFor(speakerKey);
     if (speakerKey !== 'me') spk.addEventListener('click', () => renameSpeaker(speakerKey));
     line.appendChild(spk);
-    line.appendChild(document.createTextNode(' : ' + text));
+    const textSpan = document.createElement('span');
+    textSpan.innerHTML = ' : ' + highlightGlossaryHtml(text);
+    line.appendChild(textSpan);
     transcriptEl.insertBefore(line, transcriptEl.firstChild);
 
     if (translateEnabledEl.checked) {
@@ -3665,6 +3746,7 @@
     });
     renderDashboardGlossary(); // suit les termes mentionnés en direct (Daijour) / reste stable (Standard)
     maybeUpdateMeetingPulse();
+    renderRecentFeed();
 
     // Bouton "Capter une question" : la prochaine phrase dite au micro
     // devient la question, qu'elle ressemble ou non à une question.
@@ -4175,20 +4257,34 @@
     lastPulseLineCount = finalizedLines.length;
     updateMeetingPulse(groqKey, geminiKey);
   }
+  // Un seul appel IA par "pulse" (pas de coût supplémentaire) qui renvoie
+  // maintenant 7 sections au lieu de 3 : les 3 historiques (points abordés /
+  // questions à poser / coaching) + 4 nouvelles (questions restées sans
+  // réponse, chiffres/infos pertinentes, rappel du contexte précédent,
+  // prochaine étape suggérée).
   const PULSE_SEP = '---QUESTIONS---';
   const PULSE_COACH_SEP = '---COACHING---';
+  const PULSE_UNANSWERED_SEP = '---UNANSWERED---';
+  const PULSE_FACTS_SEP = '---FACTS---';
+  const PULSE_CALLBACK_SEP = '---CALLBACK---';
+  const PULSE_NEXTSTEP_SEP = '---NEXTSTEP---';
   function buildPulsePrompt(context, transcript, lang) {
     const langInstruction = lang === 'en'
       ? 'Reply in English.\n'
       : 'Réponds en français.\n';
     return 'Tu observes une réunion en direct et tu aides la personne qui te lit à suivre la discussion et à y contribuer.\n' +
       langInstruction +
-      (context ? ('Notes de préparation de l\'utilisateur :\n' + context + '\n\n') : '') +
+      (context ? ('Contexte disponible (historique des réunions précédentes, notes de préparation, bases de connaissance) :\n' + context + '\n\n') : '') +
       'Transcription de la réunion depuis le début :\n' + transcript + '\n\n' +
-      'Réponds en trois parties, séparées EXACTEMENT par les lignes "' + PULSE_SEP + '" puis "' + PULSE_COACH_SEP + '" :\n' +
+      'Réponds en SEPT parties, séparées EXACTEMENT par les lignes "' + PULSE_SEP + '", "' + PULSE_COACH_SEP + '", "' +
+      PULSE_UNANSWERED_SEP + '", "' + PULSE_FACTS_SEP + '", "' + PULSE_CALLBACK_SEP + '" puis "' + PULSE_NEXTSTEP_SEP + '" :\n' +
       '1) 3 à 5 points abordés jusqu\'ici, en puces courtes (quelques mots chacune, pas de phrases longues).\n' +
       '2) Après le premier séparateur, 2 à 3 questions pertinentes que l\'utilisateur pourrait poser maintenant pour faire avancer la discussion, en puces courtes.\n' +
-      '3) Après le second séparateur, UN seul conseil de coaching court (1 phrase) sur la façon dont se déroule la réunion pour l\'utilisateur (ex : équilibre de parole, ton, rythme, point resté sans réponse) — rien si tout va bien.';
+      '3) Après le second séparateur, UN seul conseil de coaching court (1 phrase) sur la façon dont se déroule la réunion pour l\'utilisateur (ex : équilibre de parole, ton, rythme, point resté sans réponse) — rien si tout va bien.\n' +
+      '4) Après le troisième séparateur, les questions posées par n\'importe qui pendant la réunion et restées SANS réponse claire jusqu\'ici, en puces courtes — rien si aucune ou si doute.\n' +
+      '5) Après le quatrième séparateur, les chiffres/dates/montants précis mentionnés, chacun suivi d\'une courte info pertinente sur ce dont il s\'agit, en puces courtes — rien si aucun chiffre notable.\n' +
+      '6) Après le cinquième séparateur, UNIQUEMENT si le contexte fourni ci-dessus (historique des réunions précédentes) contient quelque chose de directement utile à rappeler MAINTENANT par rapport à ce qui vient de se dire, un rappel bref (1-2 phrases) de ce qui avait déjà été dit/décidé avant sur ce point précis — sinon laisse cette partie complètement vide.\n' +
+      '7) Après le sixième séparateur, UNE seule suggestion concrète et actionnable de prochaine étape à dire/faire maintenant dans la réunion (1 phrase) — rien si c\'est prématuré ou pas assez de matière.';
   }
   async function updateMeetingPulse(groqKey, geminiKey) {
     const transcript = finalizedLines.map((l) => l.text).join(' ').slice(-6000);
@@ -4201,28 +4297,73 @@
       // Échec silencieux : on garde l'ancien résumé affiché plutôt que d'écraser avec une erreur.
     }
   }
+  // "Les 5 dernières minutes" : rappel brut (sans IA, donc gratuit et
+  // instantané) de ce qui vient de se dire, pour quelqu'un qui rejoint la
+  // réunion en retard ou qui décroche un instant — complète le résumé
+  // global (meetingPulse), qui lui couvre toute la réunion depuis le début.
+  const RECENT_FEED_WINDOW_SEC = 300;
+  function renderRecentFeed() {
+    if (!recentFeedEl) return;
+    if (!recordingStartedAt || !finalizedLines.length) {
+      recentFeedDetailsEl.classList.add('hidden');
+      return;
+    }
+    const elapsedSec = (Date.now() - recordingStartedAt) / 1000;
+    const recent = finalizedLines.filter((l) => l.tSec != null && elapsedSec - l.tSec <= RECENT_FEED_WINDOW_SEC);
+    if (!recent.length) {
+      recentFeedDetailsEl.classList.add('hidden');
+      return;
+    }
+    recentFeedDetailsEl.classList.remove('hidden');
+    recentFeedEl.innerHTML = recent
+      .map((l) => '<div>' + escapeHtml(labelFor(l.speakerKey)) + ' : ' + escapeHtml(l.text) + '</div>')
+      .join('');
+  }
+  // Découpe la réponse en 7 morceaux dans l'ordre des séparateurs attendus
+  // (chaîne vide si un séparateur manque — réponse IA imparfaite, on affiche
+  // juste ce qu'on a au lieu de planter).
+  function splitPulseAnswer(answer) {
+    const seps = [PULSE_SEP, PULSE_COACH_SEP, PULSE_UNANSWERED_SEP, PULSE_FACTS_SEP, PULSE_CALLBACK_SEP, PULSE_NEXTSTEP_SEP];
+    const parts = [];
+    let rest = answer;
+    seps.forEach((sep) => {
+      const idx = rest.indexOf(sep);
+      if (idx === -1) {
+        parts.push(rest.trim());
+        rest = '';
+      } else {
+        parts.push(rest.slice(0, idx).trim());
+        rest = rest.slice(idx + sep.length);
+      }
+    });
+    parts.push(rest.trim());
+    return parts; // [topics, questions, coach, unanswered, facts, callback, nextStep]
+  }
   function renderMeetingPulse(answer) {
-    const idx = answer.indexOf(PULSE_SEP);
-    const topicsText = (idx === -1 ? answer : answer.slice(0, idx)).trim();
-    const rest = idx === -1 ? '' : answer.slice(idx + PULSE_SEP.length);
-    const coachIdx = rest.indexOf(PULSE_COACH_SEP);
-    const questionsText = (coachIdx === -1 ? rest : rest.slice(0, coachIdx)).trim();
-    const coachText = coachIdx === -1 ? '' : rest.slice(coachIdx + PULSE_COACH_SEP.length).trim();
+    const [topicsText, questionsText, coachText, unansweredText, factsText, callbackText, nextStepText] = splitPulseAnswer(answer);
     const toBullets = (t) => t.split('\n').map((l) => l.replace(/^[-*•\d.]+\s*/, '').trim()).filter(Boolean);
     const topics = toBullets(topicsText);
     const questions = toBullets(questionsText);
+    const unanswered = toBullets(unansweredText);
+    const facts = toBullets(factsText);
+    const block = (title, bullets) => bullets.length
+      ? '<div class="pulse-title" style="margin-top:6px;">' + title + '</div><ul class="pulse-list">' +
+        bullets.map((b) => '<li>' + escapeHtml(b) + '</li>').join('') + '</ul>'
+      : '';
+    const textBlock = (title, text) => text
+      ? '<div class="pulse-title" style="margin-top:6px;">' + title + '</div><div class="hint" style="margin:0;">' + escapeHtml(text) + '</div>'
+      : '';
     meetingPulseEl.innerHTML =
       '<div class="pulse-title">📝 Points abordés</div>' +
       (topics.length
         ? '<ul class="pulse-list">' + topics.map((t) => '<li>' + escapeHtml(t) + '</li>').join('') + '</ul>'
         : '<div class="hint" style="margin-bottom:6px;">Rien à résumer pour l\'instant.</div>') +
-      (questions.length
-        ? '<div class="pulse-title" style="margin-top:6px;">❓ Questions à poser</div><ul class="pulse-list">' +
-          questions.map((q) => '<li>' + escapeHtml(q) + '</li>').join('') + '</ul>'
-        : '') +
-      (coachText
-        ? '<div class="pulse-title" style="margin-top:6px;">🧭 Coaching</div><div class="hint" style="margin:0;">' + escapeHtml(coachText) + '</div>'
-        : '');
+      block('❓ Questions à poser', questions) +
+      textBlock('🧭 Coaching', coachText) +
+      block('🕳️ Questions restées sans réponse', unanswered) +
+      block('🔢 Chiffres &amp; infos clés', facts) +
+      textBlock('⏮️ Rappel du contexte précédent', callbackText) +
+      textBlock('➡️ Prochaine étape suggérée', nextStepText);
   }
 
   // Deux modèles Groq : un très rapide pour la réponse courte qu'on streame
@@ -5238,6 +5379,42 @@
   }
   historyFilterDiscussionEl.addEventListener('change', renderHistory);
   historySortOrderEl.addEventListener('change', renderHistory);
+  // Recherche intelligente dans l'historique : au lieu du filtre mot-clé
+  // ci-dessus (qui ne trouve que les discussions dont le NOM correspond),
+  // on pose une question en langage naturel et l'IA répond en se basant sur
+  // les réunions passées les plus pertinentes (recherche par mots-clés en
+  // interne, comme pour les questions posées en direct — voir
+  // historySearchContext), quelle que soit la discussion.
+  async function askHistorySmartSearch() {
+    const query = historySmartSearchInputEl.value.trim();
+    if (!query) return;
+    const groqKey = groqKeyEl.value.trim();
+    const geminiKey = geminiKeyEl.value.trim();
+    historySmartSearchAnswerEl.classList.remove('hidden');
+    if (!groqKey && !geminiKey) {
+      historySmartSearchAnswerEl.innerHTML = '<div class="hint">Pas de clé Groq/Gemini renseignée.</div>';
+      return;
+    }
+    const ctx = historySearchContext(query);
+    if (!ctx) {
+      historySmartSearchAnswerEl.innerHTML = '<div class="hint">Rien trouvé dans l\'historique en rapport avec cette question.</div>';
+      return;
+    }
+    historySmartSearchAnswerEl.innerHTML = '<span class="hint">🔎 Recherche...</span>';
+    historySmartSearchBtn.disabled = true;
+    const prompt = ctx + '\n\nQuestion posée par l\'utilisateur : ' + query + '\n\n' +
+      'Réponds à cette question en français, de façon concise (3-5 phrases maximum), en te basant UNIQUEMENT sur les extraits de réunions ci-dessus. ' +
+      'Si l\'information n\'y figure pas clairement, dis-le plutôt que de deviner.';
+    try {
+      const answer = await askAI(groqKey, geminiKey, prompt);
+      historySmartSearchAnswerEl.innerHTML = '<div class="hint" style="white-space:pre-wrap; color:var(--text);">' + escapeHtml(answer || 'Pas de réponse générée.') + '</div>';
+    } catch (e) {
+      historySmartSearchAnswerEl.innerHTML = '<div class="hint">Erreur : ' + escapeHtml(e.message) + '</div>';
+    }
+    historySmartSearchBtn.disabled = false;
+  }
+  historySmartSearchBtn.addEventListener('click', askHistorySmartSearch);
+  historySmartSearchInputEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') askHistorySmartSearch(); });
   function renderHistory() {
     const allHist = loadHistory();
     renderHistoryStats(allHist);
@@ -5682,6 +5859,7 @@
   loadConfig();
   mergeDaijourDiscussions(SEED_DAIJOUR_DISCUSSIONS);
   mergeGlossary(SEED_GLOSSARY);
+  renderStartChecklist();
   showStep();
   initLocalFileSync();
   window.addEventListener('online', renderGlobalStatusBar);
