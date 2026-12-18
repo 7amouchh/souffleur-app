@@ -340,6 +340,44 @@
   .pulse-title { font-weight: 700; font-size: 13px; color: var(--souffleur); margin-bottom: 2px; }
   .pulse-list { margin: 0 0 4px; padding-left: 18px; font-size: 14px; line-height: 1.5; }
   .pulse-list li { margin-bottom: 2px; }
+  /* Tableau de bord vivant : visible pendant toute réunion (Daijour,
+     Standard, Entretien), placé au-dessus du souffleur/pitch — un seul
+     bloc partagé par tous les types de réunion, comme le reste de
+     live-top-row. */
+  #liveDashboard { margin-bottom: 16px; }
+  #liveDashboard h2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .dash-ambiance { font-size: 12px; color: var(--muted); font-weight: 500; text-transform: none; letter-spacing: 0; display: flex; align-items: center; gap: 5px; }
+  .dash-ambiance .emoji { font-size: 16px; }
+  .dash-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+  .dash-metric { background: var(--item-bg); border-radius: 10px; padding: 8px; text-align: center; }
+  .dash-metric-num { font-size: 18px; font-weight: 700; display: inline-block; }
+  .dash-metric-num.pulse { animation: dash-pulse-num .55s ease; }
+  @keyframes dash-pulse-num { 0% { transform: scale(1); } 35% { transform: scale(1.25); color: var(--accent-2); } 100% { transform: scale(1); } }
+  .dash-metric-lbl { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+  .dash-row { display: flex; gap: 10px; margin-bottom: 8px; }
+  .dash-col { flex: 1; background: var(--item-bg); border-radius: 10px; padding: 8px 10px; }
+  .dash-sub-label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
+  .dash-gauge { height: 7px; border-radius: 4px; background: var(--border); overflow: hidden; }
+  .dash-gauge-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 1s ease; }
+  .dash-speakerbar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; gap: 1px; }
+  .dash-timeline { position: relative; height: 24px; margin-bottom: 2px; }
+  .dash-timeline-line { position: absolute; top: 10px; left: 0; right: 0; height: 2px; background: var(--border); }
+  .dash-timeline-dot {
+    position: absolute; top: 6px; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent); cursor: pointer; transform: translateX(-50%);
+    box-shadow: 0 0 0 3px rgba(124, 92, 255, .15);
+  }
+  .dash-timeline-dot:hover { transform: translateX(-50%) scale(1.35); }
+  .dash-timeline-dot.fact { background: var(--accent-2); }
+  .dash-timeline-dot.warn { background: #f5a524; box-shadow: 0 0 0 3px rgba(245, 165, 36, .15); }
+  .dash-alerts { display: flex; flex-direction: column-reverse; gap: 5px; max-height: 110px; overflow-y: auto; }
+  .dash-alert-item {
+    background: var(--border); border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0;
+    padding: 5px 8px; font-size: 12px; animation: dash-slide-in .35s ease;
+  }
+  .dash-alert-item.fact { border-left-color: var(--accent-2); }
+  .dash-alert-item.warn { border-left-color: #f5a524; }
+  @keyframes dash-slide-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
   #suggestions .item {
     background: var(--item-bg);
     color: var(--item-text);
@@ -764,6 +802,44 @@
            entretien : ils restent côte à côte, en haut, bien en valeur.
            La transcription passe en dessous, repliée par défaut — utile à
            relire mais pas ce qu'on doit garder sous les yeux en direct. -->
+      <!-- Tableau de bord vivant : un seul bloc, commun à Daijour, Standard
+           et Entretien (comme live-top-row juste en dessous), avec des
+           compteurs qui pulsent, une jauge de rythme, un baromètre
+           d'ambiance, l'équilibre de parole, une frise cliquable des
+           évènements détectés par le souffleur, et un flux d'alertes —
+           tout est calculé à partir des vraies données (finalizedLines et
+           le "pulse" IA), rien n'est simulé. -->
+      <div class="panel" id="liveDashboard">
+        <h2>📊 Tableau de bord — en direct
+          <span class="dash-ambiance"><span class="emoji" id="dashAmbianceEmoji">🙂</span><span id="dashAmbianceLabel">Calme</span></span>
+        </h2>
+        <div class="dash-metrics">
+          <div class="dash-metric"><div class="dash-metric-num" id="dashMPoints">0</div><div class="dash-metric-lbl">Points abordés</div></div>
+          <div class="dash-metric"><div class="dash-metric-num" id="dashMUnanswered">0</div><div class="dash-metric-lbl">Sans réponse</div></div>
+          <div class="dash-metric"><div class="dash-metric-num" id="dashMFacts">0</div><div class="dash-metric-lbl">Chiffres clés</div></div>
+          <div class="dash-metric"><div class="dash-metric-num" id="dashMQuestions">0</div><div class="dash-metric-lbl">Questions à poser</div></div>
+        </div>
+        <div class="dash-row">
+          <div class="dash-col">
+            <div class="dash-sub-label"><span>⚡ Rythme</span><span id="dashRhythmLabel">Posé</span></div>
+            <div class="dash-gauge"><div class="dash-gauge-fill" id="dashRhythmBar"></div></div>
+          </div>
+          <div class="dash-col">
+            <div class="dash-sub-label"><span>🗣️ Équilibre de parole</span></div>
+            <div class="dash-speakerbar" id="dashSpeakerBars"></div>
+          </div>
+        </div>
+        <div class="dash-col" style="margin-bottom:8px;">
+          <div class="dash-sub-label"><span>🕒 Frise de la réunion</span><span style="opacity:.6;">clique un point</span></div>
+          <div class="dash-timeline" id="dashTimeline"><div class="dash-timeline-line"></div></div>
+          <div class="hint" id="dashTimelineDetail" style="margin-top:2px;">Pas encore d'évènement détecté.</div>
+        </div>
+        <div class="dash-col">
+          <div class="dash-sub-label">📡 Alertes en direct</div>
+          <div class="dash-alerts" id="dashAlerts"><div class="hint">Rien à signaler pour l'instant.</div></div>
+        </div>
+      </div>
+
       <div class="live-top-row">
         <!-- Tout ce qui est spécifique au type Entretien est regroupé ici,
              dans UN SEUL bloc, montré/caché d'un coup (au lieu de plusieurs
@@ -1182,6 +1258,18 @@
   const meetingPulseEl = $('meetingPulse');
   const recentFeedDetailsEl = $('recentFeedDetails');
   const recentFeedEl = $('recentFeed');
+  const dashAmbianceEmojiEl = $('dashAmbianceEmoji');
+  const dashAmbianceLabelEl = $('dashAmbianceLabel');
+  const dashMPointsEl = $('dashMPoints');
+  const dashMUnansweredEl = $('dashMUnanswered');
+  const dashMFactsEl = $('dashMFacts');
+  const dashMQuestionsEl = $('dashMQuestions');
+  const dashRhythmBarEl = $('dashRhythmBar');
+  const dashRhythmLabelEl = $('dashRhythmLabel');
+  const dashSpeakerBarsEl = $('dashSpeakerBars');
+  const dashTimelineEl = $('dashTimeline');
+  const dashTimelineDetailEl = $('dashTimelineDetail');
+  const dashAlertsEl = $('dashAlerts');
   const setupView = $('setupView');
   const liveView = $('liveView');
   const finalizeView = $('finalizeView');
@@ -2219,6 +2307,7 @@
     meetingClockIntervalId = setInterval(() => {
       meetingClockEl.textContent = formatClock(Date.now() - meetingStartedAt);
       renderRecentFeed(); // fait glisser la fenêtre des "5 dernières minutes" même sans nouvelle ligne
+      updateDashLiveStats(); // rythme + équilibre de parole, recalculés en continu
     }, 1000);
   }
   function stopMeetingClock() {
@@ -3129,6 +3218,13 @@
   let lastSuggestionAt = 0;
   let lastTriggerAt = 0;
   let finalizedLines = []; // {text, speakerKey, confidence}
+  // Tableau de bord vivant : état purement dérivé des vraies données
+  // (finalizedLines + dernier "pulse" IA) — réinitialisé à chaque nouvelle
+  // réunion dans revealLiveOnce().
+  let dashTimelineEvents = []; // {tSec, label, detail, type}
+  let dashPrevUnanswered = [];
+  let dashPrevFacts = [];
+  let dashPrevNextStep = '';
   // Bouton "🎤 Capter une question" : une fois armé, la prochaine phrase
   // finalisée dite au micro (speakerKey === 'me') est traitée comme la
   // question à faire souffler, même si elle ne ressemble pas à une question.
@@ -3308,6 +3404,7 @@
     renderDashboardGlossary();
     recentFeedDetailsEl.classList.add('hidden');
     recentFeedEl.innerHTML = '';
+    resetLiveDashboard();
     // Bloc "Outils Entretien" : un seul show/hide pour tout le groupe (pitch
     // + questions à poser), pour une interface homogène avec Standard/
     // Daijour qui n'ont simplement pas ce bloc du tout.
@@ -4364,6 +4461,129 @@
       block('🔢 Chiffres &amp; infos clés', facts) +
       textBlock('⏮️ Rappel du contexte précédent', callbackText) +
       textBlock('➡️ Prochaine étape suggérée', nextStepText);
+    updateLiveDashboardFromPulse(topics, unanswered, facts, questions, coachText, nextStepText);
+  }
+
+  // ---------------- Tableau de bord vivant ----------------
+  // Alimenté uniquement par des données réelles : les compteurs et la frise
+  // viennent du "pulse" IA (déjà calculé pour le panneau Souffleur, donc pas
+  // de coût supplémentaire), le rythme et l'équilibre de parole viennent de
+  // finalizedLines. Rien n'est simulé ni inventé.
+  function bumpDashMetric(el, value) {
+    if (!el) return;
+    el.textContent = value;
+    el.classList.remove('pulse');
+    void el.offsetWidth;
+    el.classList.add('pulse');
+  }
+  function resetLiveDashboard() {
+    dashTimelineEvents = [];
+    dashPrevUnanswered = [];
+    dashPrevFacts = [];
+    dashPrevNextStep = '';
+    [dashMPointsEl, dashMUnansweredEl, dashMFactsEl, dashMQuestionsEl].forEach((el) => { if (el) el.textContent = '0'; });
+    if (dashRhythmBarEl) dashRhythmBarEl.style.width = '0%';
+    if (dashRhythmLabelEl) dashRhythmLabelEl.textContent = 'Posé';
+    if (dashAmbianceEmojiEl) dashAmbianceEmojiEl.textContent = '🙂';
+    if (dashAmbianceLabelEl) dashAmbianceLabelEl.textContent = 'Calme';
+    if (dashSpeakerBarsEl) dashSpeakerBarsEl.innerHTML = '';
+    if (dashTimelineEl) dashTimelineEl.querySelectorAll('.dash-timeline-dot').forEach((d) => d.remove());
+    if (dashTimelineDetailEl) dashTimelineDetailEl.textContent = "Pas encore d'évènement détecté.";
+    if (dashAlertsEl) dashAlertsEl.innerHTML = '<div class="hint">Rien à signaler pour l\'instant.</div>';
+  }
+  function pushDashAlert(text, cls) {
+    if (!dashAlertsEl) return;
+    const empty = dashAlertsEl.querySelector('.hint');
+    if (empty) empty.remove();
+    const item = document.createElement('div');
+    item.className = 'dash-alert-item' + (cls ? ' ' + cls : '');
+    item.textContent = text;
+    dashAlertsEl.appendChild(item);
+    while (dashAlertsEl.children.length > 8) dashAlertsEl.removeChild(dashAlertsEl.firstChild);
+  }
+  function pushDashTimelineEvent(label, detail, type) {
+    if (!dashTimelineEl || !recordingStartedAt) return;
+    const tSec = Math.max(0, Math.round((Date.now() - recordingStartedAt) / 1000));
+    dashTimelineEvents.push({ tSec, label, detail, type });
+    if (dashTimelineEvents.length > 20) dashTimelineEvents.shift();
+    renderDashTimeline();
+  }
+  function renderDashTimeline() {
+    if (!dashTimelineEl) return;
+    dashTimelineEl.querySelectorAll('.dash-timeline-dot').forEach((d) => d.remove());
+    if (!dashTimelineEvents.length) return;
+    const maxT = Math.max(1, dashTimelineEvents[dashTimelineEvents.length - 1].tSec);
+    dashTimelineEvents.forEach((ev) => {
+      const dot = document.createElement('div');
+      dot.className = 'dash-timeline-dot' + (ev.type ? ' ' + ev.type : '');
+      const pct = Math.min(96, Math.max(4, (ev.tSec / maxT) * 100));
+      dot.style.left = pct + '%';
+      dot.title = ev.label;
+      dot.addEventListener('click', () => {
+        dashTimelineDetailEl.textContent = formatClock(ev.tSec * 1000) + ' — ' + ev.detail;
+      });
+      dashTimelineEl.appendChild(dot);
+    });
+  }
+  function updateLiveDashboardFromPulse(topics, unanswered, facts, questions, coachText, nextStepText) {
+    bumpDashMetric(dashMPointsEl, topics.length);
+    bumpDashMetric(dashMUnansweredEl, unanswered.length);
+    bumpDashMetric(dashMFactsEl, facts.length);
+    bumpDashMetric(dashMQuestionsEl, questions.length);
+    // Baromètre d'ambiance : reflète directement le conseil de coaching de
+    // l'IA (seul signal qu'on a sur "comment ça se passe") — pas de
+    // sentiment inventé.
+    if (coachText) {
+      dashAmbianceEmojiEl.textContent = '🤔';
+      dashAmbianceLabelEl.textContent = coachText;
+    } else {
+      dashAmbianceEmojiEl.textContent = '🙂';
+      dashAmbianceLabelEl.textContent = 'Ça avance bien';
+    }
+    // Alertes : uniquement ce qui est NOUVEAU depuis le pulse précédent,
+    // pour ne pas répéter les mêmes éléments à chaque mise à jour.
+    unanswered.filter((u) => !dashPrevUnanswered.includes(u)).forEach((u) => pushDashAlert('🕳️ Sans réponse : ' + u, 'warn'));
+    facts.filter((f) => !dashPrevFacts.includes(f)).forEach((f) => pushDashAlert('🔢 ' + f, 'fact'));
+    if (nextStepText && nextStepText !== dashPrevNextStep) pushDashAlert('➡️ ' + nextStepText, '');
+    // Frise : un repère par pulse, avec le point le plus parlant du moment
+    // (prochaine étape sinon le premier point abordé) comme détail cliquable.
+    const label = topics[0] || 'Mise à jour';
+    const detail = nextStepText || (topics[0] ? topics.join(' · ') : "Rien de notable pour l'instant.");
+    const type = unanswered.length ? 'warn' : (facts.length ? 'fact' : '');
+    pushDashTimelineEvent(label, detail, type);
+    dashPrevUnanswered = unanswered;
+    dashPrevFacts = facts;
+    dashPrevNextStep = nextStepText;
+  }
+  function updateDashLiveStats() {
+    if (!recordingStartedAt || !finalizedLines.length) return;
+    // Rythme : nombre de lignes finalisées dans les 60 dernières secondes.
+    const elapsedSec = (Date.now() - recordingStartedAt) / 1000;
+    const recentCount = finalizedLines.filter((l) => l.tSec != null && elapsedSec - l.tSec <= 60).length;
+    const pct = Math.min(100, Math.round((recentCount / 14) * 100));
+    const label = pct < 25 ? 'Posé' : pct < 65 ? 'Soutenu' : 'Intense';
+    if (dashRhythmBarEl) dashRhythmBarEl.style.width = pct + '%';
+    if (dashRhythmLabelEl) dashRhythmLabelEl.textContent = label;
+    // Équilibre de parole : proportion de mots par intervenant.
+    const words = {};
+    let total = 0;
+    finalizedLines.forEach((l) => {
+      const n = (l.text || '').split(/\s+/).filter(Boolean).length;
+      words[l.speakerKey] = (words[l.speakerKey] || 0) + n;
+      total += n;
+    });
+    if (dashSpeakerBarsEl && total > 0) {
+      const colors = ['var(--accent)', 'var(--accent-2)', 'var(--tr-color)', '#f5a524', '#22c55e'];
+      const keys = Object.keys(words).sort((a, b) => words[b] - words[a]);
+      dashSpeakerBarsEl.innerHTML = '';
+      keys.forEach((key, i) => {
+        const bar = document.createElement('div');
+        bar.style.width = Math.max(2, Math.round((words[key] / total) * 100)) + '%';
+        bar.style.background = colors[i % colors.length];
+        bar.title = labelFor(key) + ' — ' + Math.round((words[key] / total) * 100) + '%';
+        dashSpeakerBarsEl.appendChild(bar);
+      });
+    }
   }
 
   // Deux modèles Groq : un très rapide pour la réponse courte qu'on streame
