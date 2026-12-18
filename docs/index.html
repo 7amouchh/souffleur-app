@@ -228,6 +228,15 @@
      relecture), au lieu d'un affichage brut. */
   .fade-in { animation: fade-in .35s ease; }
   @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  /* Écran de réglages en 2 colonnes : le parcours (type, discussion, notes)
+     à gauche, et à droite un panneau "Prêt à démarrer" qui reste visible
+     en permanence (sticky) au lieu d'être tout en bas après défilement. */
+  .setup-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; align-items: start; }
+  .setup-right { position: sticky; top: 12px; }
+  @media (max-width: 900px) {
+    .setup-grid { display: block; }
+    .setup-right { position: static; margin-top: 12px; }
+  }
   input[type=checkbox].cb-pop { animation: cb-pop .25s ease; }
   @keyframes cb-pop { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
   /* Balayage lumineux sur le bouton pendant un appel IA : la durée réelle
@@ -496,6 +505,8 @@
   <div id="tabMeeting">
     <!-- ===== SETUP WIZARD (écrans séparés, comme le mobile) ===== -->
     <div id="setupView">
+      <div class="setup-grid">
+      <div class="setup-left">
       <div class="panel" id="stepType">
         <details open>
         <summary class="section-summary">Type de réunion</summary>
@@ -574,8 +585,10 @@
         </div>
         <label>Sujet / titre</label>
         <input type="text" id="topicInput" placeholder="Ex : Point archi du jeudi" />
-        <label>Notes de préparation / contexte (optionnel)</label>
-        <textarea id="context" placeholder="Colle ici ce que tu as préparé pour cette réunion : sujets, chiffres clés, points d'attention..."></textarea>
+        <details id="notesDetails" style="margin-top:8px;">
+          <summary style="cursor:pointer; color:var(--muted); font-size:13px;">+ Notes de préparation / contexte (optionnel)</summary>
+          <textarea id="context" style="margin-top:6px;" placeholder="Colle ici ce que tu as préparé pour cette réunion : sujets, chiffres clés, points d'attention..."></textarea>
+        </details>
         </details>
       </div>
 
@@ -611,41 +624,44 @@
         </details>
       </div>
 
+      </div>
+      <div class="setup-right">
       <div class="panel" id="stepChecklist">
         <details open>
-        <summary class="section-summary">Avant de commencer</summary>
-        <div class="checklist-item">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <span>Mots-clés déclencheurs</span>
-          </div>
-          <div class="chips" id="keywordChips"></div>
-          <div class="controls">
-            <input type="text" id="newKeywordInput" placeholder="Ex : budget, SNCF, échéance..." style="flex:1;" />
-            <button class="secondary small" id="addKeywordBtn">Ajouter</button>
-          </div>
-          <div class="hint">Toute phrase contenant un de ces mots déclenche automatiquement une suggestion.</div>
-        </div>
-        <div class="checklist-item">
-          Ton micro et le son système seront envoyés à Deepgram sur 2 canaux séparés : ça permet de distinguer fiablement "Moi" des autres intervenants, sans calibration nécessaire.
-        </div>
-        <div class="checklist-item">
-          <span>Langue de la réunion</span>
-          <select id="meetingLanguage" style="margin-top:6px;">
-            <option value="multi">Auto (détecte FR/EN, gère un changement en cours)</option>
-            <option value="fr">Français uniquement</option>
-            <option value="en">English only</option>
-          </select>
-          <div class="hint">En "Auto", le souffleur répond aussi dans la langue détectée. Change-la à tout moment pendant la réunion si besoin (bouton dans la vue en direct).</div>
-        </div>
+        <summary class="section-summary">Prêt à démarrer</summary>
         <div class="controls">
           <button id="startBtn">🖥️ Démarrer avec le son système (partage d'écran)</button>
+          <span class="hint" style="cursor:help;" title="Le partage d'écran est la seule façon dont un navigateur peut capter le son d'une appli comme Teams (limitation du navigateur, pas un choix de l'app). Ton micro et le son système sont envoyés à Deepgram sur 2 canaux séparés : ça permet de distinguer fiablement « Moi » des autres intervenants, sans calibration nécessaire.">ⓘ</span>
         </div>
         <div class="controls" style="margin-top:4px;">
-          <button class="secondary" id="startMicOnlyBtn" type="button">🎙️ Démarrer micro seul (sans partage d'écran)</button>
+          <button class="secondary small" id="startMicOnlyBtn" type="button">🎙️ Micro seul (sans partage d'écran, si tout le monde est dans la même pièce)</button>
         </div>
-        <div class="hint">Le partage d'écran est la seule façon dont un navigateur peut capter le son d'une appli comme Teams (limitation du navigateur, pas un choix de l'app) — utile si la réunion se passe ailleurs que dans tes haut-parleurs. "Micro seul" suffit si tu veux juste transcrire ta propre voix, ou si tout le monde est dans la même pièce avec un seul micro.</div>
         <div class="status" id="status">Au démarrage avec le son système, choisis "Tout l'écran" et coche "Partager l'audio système" dans la fenêtre Chrome.</div>
+
+        <details id="advancedSetupDetails" style="margin-top:14px;">
+          <summary id="advancedSetupSummary" style="cursor:pointer; color:var(--muted); font-size:13px;">⚙️ Options avancées</summary>
+          <div class="checklist-item" style="margin-top:8px;">
+            <span>Mots-clés déclencheurs</span>
+            <div class="chips" id="keywordChips"></div>
+            <div class="controls">
+              <input type="text" id="newKeywordInput" placeholder="Ex : budget, SNCF, échéance..." style="flex:1;" />
+              <button class="secondary small" id="addKeywordBtn">Ajouter</button>
+            </div>
+            <div class="hint">Toute phrase contenant un de ces mots déclenche automatiquement une suggestion.</div>
+          </div>
+          <div class="checklist-item">
+            <span>Langue de la réunion</span>
+            <select id="meetingLanguage" style="margin-top:6px;">
+              <option value="multi">Auto (détecte FR/EN, gère un changement en cours)</option>
+              <option value="fr">Français uniquement</option>
+              <option value="en">English only</option>
+            </select>
+            <div class="hint">En "Auto", le souffleur répond aussi dans la langue détectée. Change-la à tout moment pendant la réunion si besoin (bouton dans la vue en direct).</div>
+          </div>
         </details>
+        </details>
+      </div>
+      </div>
       </div>
     </div>
 
@@ -985,6 +1001,7 @@
   const fallbackBaseUrlEl = $('fallbackBaseUrl');
   const fallbackModelEl = $('fallbackModel');
   const contextEl = $('context');
+  const notesDetailsEl = $('notesDetails');
   const myNameInput = $('myNameInput');
   const topicInput = $('topicInput');
   const topicListWrap = $('topicListWrap');
@@ -1145,6 +1162,7 @@
   const toastsEnabledCheckbox = $('toastsEnabledCheckbox');
   const resumeSysAudioBtn = $('resumeSysAudioBtn');
   const meetingLanguageEl = $('meetingLanguage');
+  const advancedSetupSummaryEl = $('advancedSetupSummary');
   const meetingLanguageLiveEl = $('meetingLanguageLive');
   const driveUrlEl = $('driveUrl');
   const driveTokenEl = $('driveToken');
@@ -1707,6 +1725,7 @@
         fallbackBaseUrlEl.value = cfg.fallbackBaseUrl || '';
         fallbackModelEl.value = cfg.fallbackModel || '';
         contextEl.value = cfg.context || '';
+        if (contextEl.value.trim()) notesDetailsEl.open = true;
         myNameInput.value = cfg.myName || '';
         entretienCvEl.value = cfg.entretienCv || '';
         entretienJobDescEl.value = cfg.entretienJobDesc || '';
@@ -1784,6 +1803,8 @@
     translateEnabledEl.checked = translateEnabledLiveEl.checked;
     saveConfig();
   });
+
+  meetingLanguageEl.addEventListener('change', updateAdvancedSetupSummary);
 
   // ---------------- Changer la langue en cours de réunion ----------------
   meetingLanguageLiveEl.addEventListener('change', () => {
@@ -2681,9 +2702,19 @@
         triggerKeywords.splice(i, 1);
         localStorage.setItem('souffleur_web_keywords', JSON.stringify(triggerKeywords));
         renderKeywordChips();
+        updateAdvancedSetupSummary();
       });
       keywordChipsEl.appendChild(chip);
     });
+    updateAdvancedSetupSummary();
+  }
+  // Résumé compact affiché à côté de l'engrenage "Options avancées" (repliées
+  // par défaut), pour voir d'un coup d'œil ce qui est configuré sans avoir à
+  // dérouler la section.
+  function updateAdvancedSetupSummary() {
+    const n = triggerKeywords.length;
+    const langLabel = { multi: 'Auto FR/EN', fr: 'Français', en: 'English' }[meetingLanguageEl.value] || 'Auto FR/EN';
+    advancedSetupSummaryEl.textContent = '⚙️ ' + n + (n === 1 ? ' mot-clé' : ' mots-clés') + ' · ' + langLabel;
   }
   addKeywordBtn.addEventListener('click', () => {
     const v = newKeywordInput.value.trim();
@@ -2693,6 +2724,7 @@
     newKeywordInput.value = '';
     renderKeywordChips();
   });
+  newKeywordInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') addKeywordBtn.click(); });
 
   cardDaijour.addEventListener('click', () => {
     meetingType = 'daijour';
