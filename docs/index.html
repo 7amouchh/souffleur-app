@@ -490,7 +490,6 @@
     border-radius: 999px; padding: 7px 14px; font-size: 13px; cursor: pointer;
   }
   .settings-cat-btn.active { background: var(--selected-bg); color: var(--text); border-color: var(--accent); }
-  #historyPendingOnlyBtn.active { background: var(--selected-bg); color: var(--text); border-color: var(--accent); }
   .history-month-header { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 6px; }
   .history-month-header:first-child { margin-top: 0; }
   .stat-tile .n { font-size: 20px; font-weight: 700; }
@@ -856,8 +855,8 @@
         <div class="hint">Corrige un mot/sigle mal transcrit dans toute la transcription en une fois, au lieu de reprendre chaque ligne.</div>
         <textarea id="correctedText" class="hidden" style="min-height:160px; margin-top:8px;" placeholder="Transcription corrigée par l'IA..."></textarea>
         <div id="glossaryCandidatesWrap" class="hidden" style="margin-top:10px;">
-          <label>Termes probablement à ajouter au glossaire</label>
-          <div class="hint">Détectés plusieurs fois dans la réunion et absents du glossaire — clique pour ajouter.</div>
+          <label>Termes ajoutés automatiquement au glossaire</label>
+          <div class="hint">Détectés plusieurs fois dans la réunion et absents du glossaire — définition trouvée par l'IA puis ajoutée automatiquement. Modifiable dans Réglages &gt; Connaissances.</div>
           <div class="chips" id="glossaryCandidates"></div>
         </div>
       </div>
@@ -922,7 +921,6 @@
           <option value="recent">↕ Tri : Plus récentes</option>
           <option value="oldest">↕ Tri : Plus anciennes</option>
         </select>
-        <button class="secondary small" id="historyPendingOnlyBtn" type="button">✅ Actions en attente uniquement</button>
       </div>
       <div id="historyList"><div class="hint">Aucune réunion enregistrée pour l'instant.</div></div>
     </div>
@@ -1189,7 +1187,6 @@
   const historyStatsEl = $('historyStats');
   const historyFilterDiscussionEl = $('historyFilterDiscussion');
   const historySortOrderEl = $('historySortOrder');
-  const historyPendingOnlyBtn = $('historyPendingOnlyBtn');
   const keywordChipsEl = $('keywordChips');
   const newKeywordInput = $('newKeywordInput');
   const addKeywordBtn = $('addKeywordBtn');
@@ -1728,7 +1725,7 @@
   deleteStandardDiscussionBtn.addEventListener('click', async () => {
     const name = selectedStandardDiscussion;
     if (!name) return;
-    if (!confirm('Supprimer définitivement le répertoire "' + name + '" (et tout son contenu dans Drive) ?')) return;
+    if (!confirm('Supprimer définitivement le répertoire "' + name + '" (son contenu dans Drive, et les réunions correspondantes dans l\'historique) ?')) return;
     deleteStandardDiscussionBtn.disabled = true;
     try {
       if (driveConfig()) {
@@ -1740,6 +1737,7 @@
       saveStandardKb();
       delete discussionNotes[name];
       saveDiscussionNotes();
+      deleteHistoryByTopic(name);
       selectedStandardDiscussion = '';
       topicInput.value = '';
       applyNotesForCurrentDiscussion();
@@ -4675,25 +4673,62 @@
       .filter((term) => counts[term] >= 2 && !known.has(term.toLowerCase()))
       .slice(0, 10);
   }
-  function renderGlossaryCandidates() {
+  // Remplissage automatique du glossaire : au lieu de demander à Mohamed de
+  // cliquer chaque terme détecté puis de taper sa définition à la main (ce
+  // qui aboutissait en pratique à un glossaire resté vide), on interroge
+  // l'IA UNE fois avec les termes candidats + un extrait de la transcription
+  // pour obtenir une définition courte et utile, puis on les ajoute
+  // directement au glossaire. Les entrées restent modifiables/supprimables
+  // ensuite dans Réglages > Connaissances comme n'importe quelle entrée.
+  async function renderGlossaryCandidates() {
     const candidates = detectGlossaryCandidates();
     if (!candidates.length) { glossaryCandidatesWrap.classList.add('hidden'); return; }
+    const groqKey = groqKeyEl.value.trim();
+    const geminiKey = geminiKeyEl.value.trim();
     glossaryCandidatesWrap.classList.remove('hidden');
-    glossaryCandidatesEl.innerHTML = '';
-    candidates.forEach((term) => {
-      const btn = document.createElement('button');
-      btn.className = 'secondary small';
-      btn.type = 'button';
-      btn.textContent = '+ ' + term;
-      btn.addEventListener('click', () => {
-        const def = window.prompt('Définition courte de "' + term + '" (optionnel) :', '') || '';
-        glossary.push({ term, def });
-        try { localStorage.setItem('souffleur_web_glossary', JSON.stringify(glossary)); } catch (e) {}
-        btn.remove();
-        if (!glossaryCandidatesEl.children.length) glossaryCandidatesWrap.classList.add('hidden');
+    glossaryCandidatesEl.innerHTML = '<span class="hint">🔎 Recherche de définitions...</span>';
+    if (!groqKey && !geminiKey) {
+      glossaryCandidatesEl.innerHTML = '<span class="hint">Pas de clé Groq/Gemini renseignée — ajout automatique impossible.</span>';
+      return;
+    }
+    const fullText = finalizedLines.filter((l) => l.speakerKey !== 'me').map((l) => l.text).join(' ');
+    const prompt = 'Voici des sigles/termes relevés plusieurs fois dans la transcription d\'une réunion professionnelle ' +
+      '(contexte : architecture de données chez Orange Business). Pour CHAQUE terme ci-dessous, donne une définition ' +
+      'courte (une phrase, 12 mots maximum), en t\'appuyant sur le contexte de la transcription pour deviner ce que ça ' +
+      'désigne ici si possible, sinon une définition générale si c\'est un sigle connu. Si tu ne sais vraiment pas, écris "?".\n' +
+      'Réponds UNIQUEMENT avec une ligne par terme, au format exact "TERME: définition", rien avant ni après.\n\n' +
+      'Termes : ' + candidates.join(', ') + '\n\n' +
+      'Extrait de la transcription :\n' + capText(fullText, 3000);
+    let added = [];
+    try {
+      const answer = await askAI(groqKey, geminiKey, prompt);
+      const defs = {};
+      (answer || '').split('\n').forEach((line) => {
+        const m = /^\s*([^:]{1,40}):\s*(.+)$/.exec(line);
+        if (m) defs[m[1].trim().toLowerCase()] = m[2].trim();
       });
-      glossaryCandidatesEl.appendChild(btn);
-    });
+      const known = new Set(glossary.map((g) => (g.term || '').toLowerCase()));
+      candidates.forEach((term) => {
+        if (known.has(term.toLowerCase())) return;
+        let def = defs[term.toLowerCase()] || '';
+        if (def === '?') def = '';
+        glossary.push({ term, def });
+        known.add(term.toLowerCase());
+        added.push({ term, def });
+      });
+      if (added.length) {
+        saveGlossary();
+        renderGlossary();
+        syncGlossaryToDrive();
+      }
+    } catch (e) {
+      glossaryCandidatesEl.innerHTML = '<span class="hint">Erreur IA : ' + escapeHtml(e.message) + '</span>';
+      return;
+    }
+    if (!added.length) { glossaryCandidatesWrap.classList.add('hidden'); return; }
+    glossaryCandidatesEl.innerHTML = added
+      .map((a) => '<span class="glossary-term">' + escapeHtml(a.term) + (a.def ? ' — ' + escapeHtml(a.def) : '') + '</span>')
+      .join('');
   }
 
   function openFinalize() {
@@ -5109,6 +5144,20 @@
     deleteAudioRecording(id);
     renderHistory();
   }
+  // Appelée quand une discussion Standard ("répertoire") est supprimée : son
+  // message de confirmation annonce "et tout son contenu", donc on supprime
+  // aussi les réunions d'historique liées à ce nom — sinon elles restent en
+  // orphelines et continuent d'apparaître dans le filtre "Discussion" de
+  // l'historique, alors que la discussion elle-même n'existe plus.
+  function deleteHistoryByTopic(name) {
+    const nameLower = name.toLowerCase();
+    const toDelete = loadHistory().filter((m) => (m.topic || '').toLowerCase() === nameLower);
+    if (!toDelete.length) return;
+    const hist = loadHistory().filter((m) => (m.topic || '').toLowerCase() !== nameLower);
+    saveHistoryList(hist);
+    toDelete.forEach((m) => deleteAudioRecording(m.id));
+    renderHistory();
+  }
 
   // ---------------- Audio des réunions passées (IndexedDB) ----------------
   // Le localStorage ne peut pas stocker de gros fichiers binaires : les
@@ -5174,9 +5223,8 @@
     ).join('');
   }
 
-  // Filtres/tri de l'historique : discussion, ordre, et "actions en attente
-  // uniquement" — en plus du regroupement par mois ci-dessous.
-  let historyFilterPendingOnly = false;
+  // Filtres/tri de l'historique : discussion et ordre, en plus du
+  // regroupement par mois ci-dessous.
   function monthLabelFr(d) {
     const label = d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
     return label.charAt(0).toUpperCase() + label.slice(1);
@@ -5190,11 +5238,6 @@
   }
   historyFilterDiscussionEl.addEventListener('change', renderHistory);
   historySortOrderEl.addEventListener('change', renderHistory);
-  historyPendingOnlyBtn.addEventListener('click', () => {
-    historyFilterPendingOnly = !historyFilterPendingOnly;
-    historyPendingOnlyBtn.classList.toggle('active', historyFilterPendingOnly);
-    renderHistory();
-  });
   function renderHistory() {
     const allHist = loadHistory();
     renderHistoryStats(allHist);
@@ -5202,7 +5245,6 @@
     let hist = allHist.slice();
     const discFilter = historyFilterDiscussionEl.value;
     if (discFilter) hist = hist.filter((m) => m.topic === discFilter);
-    if (historyFilterPendingOnly) hist = hist.filter((m) => (m.actions || []).some((a) => !a.done));
     if (historySortOrderEl.value === 'oldest') hist = hist.slice().reverse();
     if (hist.length === 0) {
       historyListEl.innerHTML = '<div class="hint">' +
