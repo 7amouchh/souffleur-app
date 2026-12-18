@@ -577,6 +577,10 @@
   }
   #globalSearchResults .res-item:hover { background: var(--input-bg); }
   #globalSearchResults .res-empty { padding: 10px; font-size: 13px; color: var(--muted); }
+  #globalSearchResults .res-item-title { font-size: 13px; }
+  #globalSearchResults .res-item-excerpt { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+  #globalSearchResults .res-item-where { color: var(--accent); font-weight: 600; }
+  #globalSearchResults mark.search-hit { background: rgba(124, 92, 255, 0.35); color: inherit; border-radius: 3px; padding: 0 1px; }
 
   /* Changelog */
   #changelogPopover {
@@ -5710,6 +5714,7 @@
       }
       const item = document.createElement('div');
       item.className = 'history-item';
+      item.dataset.meetingId = m.id;
       const d = new Date(m.date);
       item.innerHTML = '<div class="title" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">' +
         '<span>' + escapeHtml(m.topic) +
@@ -5830,37 +5835,84 @@
   }
 
   // ---------------- Recherche globale (historique + glossaire + discussions) ----------------
+  // Extrait de texte autour du terme recherché (avec "…" si tronqué), pour
+  // montrer OÙ exactement le mot a été trouvé plutôt que juste dans quelle
+  // réunion/discussion — plus utile qu'un simple nom de discussion.
+  function excerptAround(text, q, radius) {
+    if (!text) return '';
+    const idx = text.toLowerCase().indexOf(q);
+    if (idx === -1) return '';
+    const start = Math.max(0, idx - radius);
+    const end = Math.min(text.length, idx + q.length + radius);
+    let snippet = text.slice(start, end).trim();
+    if (start > 0) snippet = '…' + snippet;
+    if (end < text.length) snippet = snippet + '…';
+    return snippet;
+  }
+  function highlightTerm(escapedText, qRaw) {
+    const esc = escapeHtml(qRaw).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!esc) return escapedText;
+    return escapedText.replace(new RegExp('(' + esc + ')', 'ig'), '<mark class="search-hit">$1</mark>');
+  }
   function runGlobalSearch(qRaw) {
     const q = qRaw.trim().toLowerCase();
     if (q.length < 2) { globalSearchResultsEl.classList.add('hidden'); globalSearchResultsEl.innerHTML = ''; return; }
     const hist = loadHistory();
-    const histMatches = hist.filter((m) =>
-      (m.topic || '').toLowerCase().includes(q) ||
-      (m.summary || '').toLowerCase().includes(q) ||
-      (m.lines || []).some((l) => (l.text || '').toLowerCase().includes(q))
-    ).slice(0, 6);
-    const glossMatches = glossary.filter((g) =>
-      g.term.toLowerCase().includes(q) || (g.def || '').toLowerCase().includes(q)
-    ).slice(0, 6);
+    const histMatches = [];
+    hist.forEach((m) => {
+      const lineHit = (m.lines || []).find((l) => (l.text || '').toLowerCase().includes(q));
+      const summaryHit = !lineHit && (m.summary || '').toLowerCase().includes(q);
+      const topicHit = (m.topic || '').toLowerCase().includes(q);
+      if (!lineHit && !summaryHit && !topicHit) return;
+      let whereLabel = '';
+      let excerpt = '';
+      if (lineHit) {
+        whereLabel = labelFor(lineHit.speakerKey, m.speakerNames) + ' :';
+        excerpt = excerptAround(lineHit.text, q, 45);
+      } else if (summaryHit) {
+        whereLabel = 'Résumé :';
+        excerpt = excerptAround(m.summary, q, 45);
+      }
+      histMatches.push({ m, whereLabel, excerpt });
+    });
+    histMatches.splice(6);
+    const glossMatches = [];
+    glossary.forEach((g) => {
+      const termHit = g.term.toLowerCase().includes(q);
+      const defHit = !termHit && (g.def || '').toLowerCase().includes(q);
+      if (!termHit && !defHit) return;
+      glossMatches.push({ g, excerpt: defHit ? excerptAround(g.def, q, 45) : (g.def || '') });
+    });
+    glossMatches.splice(6);
     const discMatches = standardDiscussions.filter((d) => d.name.toLowerCase().includes(q)).slice(0, 6);
 
     let html = '';
     if (histMatches.length) {
       html += '<div class="res-group">Réunions</div>';
-      histMatches.forEach((m) => {
-        html += '<button type="button" class="res-item" data-kind="hist" data-id="' + escapeHtml(m.id) + '">' + escapeHtml(m.topic || '(sans titre)') + '</button>';
+      histMatches.forEach(({ m, whereLabel, excerpt }) => {
+        html += '<button type="button" class="res-item" data-kind="hist" data-id="' + escapeHtml(m.id) + '">' +
+          '<div class="res-item-title">' + escapeHtml(m.topic || '(sans titre)') + '</div>' +
+          (excerpt
+            ? '<div class="res-item-excerpt">' +
+              (whereLabel ? '<span class="res-item-where">' + escapeHtml(whereLabel) + '</span> ' : '') +
+              highlightTerm(escapeHtml(excerpt), q) + '</div>'
+            : '') +
+          '</button>';
       });
     }
     if (glossMatches.length) {
       html += '<div class="res-group">Glossaire</div>';
-      glossMatches.forEach((g) => {
-        html += '<button type="button" class="res-item" data-kind="gloss">' + escapeHtml(g.term) + '</button>';
+      glossMatches.forEach(({ g, excerpt }) => {
+        html += '<button type="button" class="res-item" data-kind="gloss">' +
+          '<div class="res-item-title">' + highlightTerm(escapeHtml(g.term), q) + '</div>' +
+          (excerpt ? '<div class="res-item-excerpt">' + highlightTerm(escapeHtml(excerpt), q) + '</div>' : '') +
+          '</button>';
       });
     }
     if (discMatches.length) {
       html += '<div class="res-group">Discussions</div>';
       discMatches.forEach((d) => {
-        html += '<button type="button" class="res-item" data-kind="disc">' + escapeHtml(d.name) + '</button>';
+        html += '<button type="button" class="res-item" data-kind="disc">' + highlightTerm(escapeHtml(d.name), q) + '</button>';
       });
     }
     if (!html) html = '<div class="res-empty">Aucun résultat pour "' + escapeHtml(qRaw.trim()) + '".</div>';
@@ -5872,7 +5924,7 @@
         globalSearchResultsEl.classList.add('hidden');
         globalSearchInput.value = '';
         setTimeout(() => {
-          const match = [...historyListEl.children].find((el) => el.querySelector('.title')?.textContent.includes(btn.textContent));
+          const match = historyListEl.querySelector('[data-meeting-id="' + CSS.escape(btn.dataset.id) + '"]');
           if (match) { match.scrollIntoView({ behavior: 'smooth', block: 'center' }); match.querySelector('.hidden')?.classList.remove('hidden'); }
         }, 50);
       });
