@@ -4933,10 +4933,19 @@
     try { return JSON.parse(localStorage.getItem('souffleur_web_history') || '[]'); }
     catch (e) { return []; }
   }
+  function saveHistoryList(hist) {
+    try { localStorage.setItem('souffleur_web_history', JSON.stringify(hist)); } catch (e) {}
+  }
   function saveMeetingToHistory(entry) {
     const hist = loadHistory();
     hist.unshift(entry);
-    try { localStorage.setItem('souffleur_web_history', JSON.stringify(hist)); } catch (e) {}
+    saveHistoryList(hist);
+  }
+  function deleteMeetingFromHistory(id) {
+    const hist = loadHistory().filter((m) => m.id !== id);
+    saveHistoryList(hist);
+    deleteAudioRecording(id);
+    renderHistory();
   }
 
   // ---------------- Audio des réunions passées (IndexedDB) ----------------
@@ -5015,9 +5024,18 @@
       const item = document.createElement('div');
       item.className = 'history-item';
       const d = new Date(m.date);
-      item.innerHTML = '<div class="title">' + escapeHtml(m.topic) +
-        '<span class="badge ' + (m.corrected ? 'ok' : 'warn') + '">' + (m.corrected ? 'Corrigée' : 'Brute') + '</span></div>' +
+      item.innerHTML = '<div class="title" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">' +
+        '<span>' + escapeHtml(m.topic) +
+        '<span class="badge ' + (m.corrected ? 'ok' : 'warn') + '">' + (m.corrected ? 'Corrigée' : 'Brute') + '</span></span>' +
+        '<button class="secondary small" type="button" data-delete-meeting title="Supprimer cette réunion de l\'historique">🗑 Supprimer</button></div>' +
         '<div class="meta">' + d.toLocaleString('fr-FR') + ' · ' + m.lines.length + ' lignes</div>';
+      const deleteBtn = item.querySelector('[data-delete-meeting]');
+      deleteBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (confirm('Supprimer définitivement cette réunion ("' + m.topic + '") de l\'historique ? Cette action est irréversible.')) {
+          deleteMeetingFromHistory(m.id);
+        }
+      });
       const detail = document.createElement('div');
       detail.className = 'hidden';
       detail.style.marginTop = '8px';
