@@ -484,6 +484,15 @@
     background: var(--input-bg); border: 1px solid var(--border); border-radius: 10px;
     padding: 10px 16px; min-width: 110px;
   }
+  .settings-cats { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+  .settings-cat-btn {
+    background: var(--input-bg); border: 1px solid var(--border); color: var(--muted);
+    border-radius: 999px; padding: 7px 14px; font-size: 13px; cursor: pointer;
+  }
+  .settings-cat-btn.active { background: var(--selected-bg); color: var(--text); border-color: var(--accent); }
+  #historyPendingOnlyBtn.active { background: var(--selected-bg); color: var(--text); border-color: var(--accent); }
+  .history-month-header { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 6px; }
+  .history-month-header:first-child { margin-top: 0; }
   .stat-tile .n { font-size: 20px; font-weight: 700; }
   .stat-tile .l { font-size: 12px; color: var(--muted); }
 
@@ -905,12 +914,28 @@
       <h2>Réunions précédentes</h2>
       <div class="hint">Stocké uniquement dans ce navigateur, sur ce PC — pas synchronisé ailleurs pour l'instant.</div>
       <div class="stats-row" id="historyStats"></div>
+      <div class="controls" style="margin-bottom:12px;">
+        <select id="historyFilterDiscussion" style="flex:1; min-width:160px;">
+          <option value="">📁 Discussion : Toutes</option>
+        </select>
+        <select id="historySortOrder" style="flex:none; width:auto;">
+          <option value="recent">↕ Tri : Plus récentes</option>
+          <option value="oldest">↕ Tri : Plus anciennes</option>
+        </select>
+        <button class="secondary small" id="historyPendingOnlyBtn" type="button">✅ Actions en attente uniquement</button>
+      </div>
       <div id="historyList"><div class="hint">Aucune réunion enregistrée pour l'instant.</div></div>
     </div>
   </div>
 
   <div id="tabSettings" class="hidden">
-    <div class="panel" id="configPanel">
+    <div class="settings-cats">
+      <button class="settings-cat-btn" type="button" data-cat="essentiel">🔑 Essentiel</button>
+      <button class="settings-cat-btn" type="button" data-cat="sauvegarde">💾 Sauvegarde</button>
+      <button class="settings-cat-btn" type="button" data-cat="live">🎥 Pendant la réunion</button>
+      <button class="settings-cat-btn" type="button" data-cat="connaissances">📚 Connaissances</button>
+    </div>
+    <div class="panel settings-cat-panel" data-settings-cat="essentiel" id="configPanel">
       <h2>Clés API</h2>
       <div class="hint">Indispensable : sans ça, rien ne peut démarrer. Deepgram transcrit l'audio ; Groq (ou Gemini en secours) génère les suggestions, corrections et résumés.</div>
       <div class="row">
@@ -952,7 +977,7 @@
       <div class="hint">Sert à détecter qu'on s'adresse à toi par ton prénom (même sans "tu"/"vous", et même avec plusieurs autres intervenants) pour déclencher directement une suggestion du souffleur.</div>
     </div>
 
-    <div class="panel" id="lfsPanel">
+    <div class="panel settings-cat-panel hidden" data-settings-cat="sauvegarde" id="lfsPanel">
       <h2>💾 Sauvegarde sur un fichier (ce PC, ou un autre)</h2>
       <div class="hint">Connecte l'app à un fichier sur ton PC : toute ta configuration (clés, glossaire, discussions, mémoire des intervenants, historique des réunions) y est automatiquement sauvegardée à chaque modification. Choisis ce fichier dans un dossier déjà synchronisé par ton appli Google Drive/OneDrive sur ce PC pour le retrouver automatiquement sur un autre PC.</div>
       <div class="status" id="lfsStatus">Non configuré.</div>
@@ -969,7 +994,7 @@
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel settings-cat-panel hidden" data-settings-cat="live">
       <h2>Affichage en réunion</h2>
       <label style="display:flex; align-items:center; gap:8px; color:var(--text); margin:0;">
         <input type="checkbox" id="toastsEnabledCheckbox" style="width:auto;" checked />
@@ -978,7 +1003,7 @@
       <div class="hint">À désactiver si une pop-up flottante te gêne pendant un partage d'écran — le badge sur "🗣️ Souffleur" et le bouton flottant en bas à droite restent actifs dans tous les cas.</div>
     </div>
 
-    <div class="panel">
+    <div class="panel settings-cat-panel hidden" data-settings-cat="connaissances">
       <h2>Glossaire personnel</h2>
       <div class="hint">Optionnel. Sigles, noms propres ou termes métier à bien reconnaître — l'IA s'en sert pour corriger la transcription et rédiger de meilleurs résumés. Laisse la définition vide pour un simple mot à bien orthographier.</div>
       <div id="glossaryList"></div>
@@ -989,7 +1014,7 @@
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel settings-cat-panel hidden" data-settings-cat="connaissances">
       <h2>Base de connaissance importée</h2>
       <div class="hint">
         À quoi ça sert : donner à l'IA des documents de contexte (specs, glossaire métier, notes de projet) pour des suggestions/résumés plus précis. Concrètement, plus l'IA en sait sur ton projet, moins elle "invente".<br><br>
@@ -1002,7 +1027,7 @@
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel settings-cat-panel hidden" data-settings-cat="live">
       <h2>Traduction live</h2>
       <div class="hint">Optionnel. Utile pour une réunion mixte anglais/français : chaque ligne finale est traduite automatiquement et affichée en dessous, en direct, en relecture et dans l'historique.</div>
       <label style="display:flex; align-items:center; gap:8px; color:var(--text);">
@@ -1011,7 +1036,7 @@
       </label>
     </div>
 
-    <div class="panel">
+    <div class="panel settings-cat-panel hidden" data-settings-cat="sauvegarde">
       <h2>Synchronisation Google Drive</h2>
       <div class="hint">Optionnel — laisse les deux champs vides pour rester 100% local comme avant. Réutilise le même script Apps Script que l'appli mobile : glossaire et comptes-rendus de réunion partagés entre les deux.</div>
       <div class="row">
@@ -1030,7 +1055,7 @@
       <div class="hint" id="driveSyncStatus"></div>
     </div>
 
-    <div class="panel">
+    <div class="panel settings-cat-panel hidden" data-settings-cat="live">
       <h2>Audio des réunions sur ton PC (optionnel)</h2>
       <div class="hint">
         Plus simple que Drive : choisis un dossier sur ton ordinateur une seule fois, et chaque audio de réunion y sera automatiquement enregistré en plus de la copie gardée dans le navigateur. Fonctionne sur Chrome/Edge sur ordinateur (pas sur mobile).
@@ -1162,6 +1187,9 @@
   const tabSettings = $('tabSettings');
   const historyListEl = $('historyList');
   const historyStatsEl = $('historyStats');
+  const historyFilterDiscussionEl = $('historyFilterDiscussion');
+  const historySortOrderEl = $('historySortOrder');
+  const historyPendingOnlyBtn = $('historyPendingOnlyBtn');
   const keywordChipsEl = $('keywordChips');
   const newKeywordInput = $('newKeywordInput');
   const addKeywordBtn = $('addKeywordBtn');
@@ -5146,15 +5174,54 @@
     ).join('');
   }
 
+  // Filtres/tri de l'historique : discussion, ordre, et "actions en attente
+  // uniquement" — en plus du regroupement par mois ci-dessous.
+  let historyFilterPendingOnly = false;
+  function monthLabelFr(d) {
+    const label = d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }
+  function populateHistoryDiscussionFilter(hist) {
+    const names = Array.from(new Set(hist.map((m) => m.topic).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'fr'));
+    const current = historyFilterDiscussionEl.value;
+    historyFilterDiscussionEl.innerHTML = '<option value="">📁 Discussion : Toutes</option>' +
+      names.map((n) => '<option value="' + escapeHtml(n) + '">' + escapeHtml(n) + '</option>').join('');
+    if (names.includes(current)) historyFilterDiscussionEl.value = current;
+  }
+  historyFilterDiscussionEl.addEventListener('change', renderHistory);
+  historySortOrderEl.addEventListener('change', renderHistory);
+  historyPendingOnlyBtn.addEventListener('click', () => {
+    historyFilterPendingOnly = !historyFilterPendingOnly;
+    historyPendingOnlyBtn.classList.toggle('active', historyFilterPendingOnly);
+    renderHistory();
+  });
   function renderHistory() {
-    const hist = loadHistory();
-    renderHistoryStats(hist);
+    const allHist = loadHistory();
+    renderHistoryStats(allHist);
+    populateHistoryDiscussionFilter(allHist);
+    let hist = allHist.slice();
+    const discFilter = historyFilterDiscussionEl.value;
+    if (discFilter) hist = hist.filter((m) => m.topic === discFilter);
+    if (historyFilterPendingOnly) hist = hist.filter((m) => (m.actions || []).some((a) => !a.done));
+    if (historySortOrderEl.value === 'oldest') hist = hist.slice().reverse();
     if (hist.length === 0) {
-      historyListEl.innerHTML = '<div class="hint">Aucune réunion enregistrée pour l\'instant.</div>';
+      historyListEl.innerHTML = '<div class="hint">' +
+        (allHist.length ? 'Aucune réunion ne correspond à ce filtre.' : 'Aucune réunion enregistrée pour l\'instant.') + '</div>';
+      renderGlobalStatusBar();
       return;
     }
     historyListEl.innerHTML = '';
+    let lastMonthKey = '';
     hist.forEach((m) => {
+      const dMonth = new Date(m.date);
+      const monthKey = isNaN(dMonth) ? '' : dMonth.getFullYear() + '-' + dMonth.getMonth();
+      if (monthKey && monthKey !== lastMonthKey) {
+        lastMonthKey = monthKey;
+        const monthHeader = document.createElement('div');
+        monthHeader.className = 'history-month-header';
+        monthHeader.textContent = monthLabelFr(dMonth);
+        historyListEl.appendChild(monthHeader);
+      }
       const item = document.createElement('div');
       item.className = 'history-item';
       const d = new Date(m.date);
@@ -5377,6 +5444,7 @@
         glossary,
         standardDiscussions,
         standardKb,
+        discussionNotes,
         history: loadHistory(),
       };
       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
@@ -5388,6 +5456,20 @@
       URL.revokeObjectURL(url);
     });
   }
+
+  // ---------------- Catégories de la page Réglages (onglets verticaux) ----------------
+  const settingsCatBtns = document.querySelectorAll('.settings-cat-btn');
+  function setSettingsCat(cat) {
+    document.querySelectorAll('.settings-cat-panel').forEach((p) => {
+      p.classList.toggle('hidden', p.dataset.settingsCat !== cat);
+    });
+    settingsCatBtns.forEach((b) => b.classList.toggle('active', b.dataset.cat === cat));
+    try { localStorage.setItem('souffleur_web_settings_cat', cat); } catch (e) {}
+  }
+  settingsCatBtns.forEach((b) => b.addEventListener('click', () => setSettingsCat(b.dataset.cat)));
+  let savedSettingsCat = 'essentiel';
+  try { savedSettingsCat = localStorage.getItem('souffleur_web_settings_cat') || 'essentiel'; } catch (e) {}
+  setSettingsCat(savedSettingsCat);
 
   // ---------------- Sauvegarde locale sur fichier (File System Access API) ----------------
   // Permet de connecter l'app à un fichier JSON choisi sur le PC (par ex. dans
@@ -5401,6 +5483,7 @@
     'souffleur_web_standard_discussions', 'souffleur_web_standard_kb', 'souffleur_web_config',
     'souffleur_web_toasts_enabled', 'souffleur_web_glossary', 'souffleur_web_kb',
     'souffleur_web_keywords', 'souffleur_web_qa_history', 'souffleur_web_history',
+    'souffleur_web_discussion_notes',
   ];
   const LFS_DB = 'souffleur_fs_handles', LFS_STORE = 'handles', LFS_KEY = 'backupFile';
   const lfsStatusEl = $('lfsStatus');
