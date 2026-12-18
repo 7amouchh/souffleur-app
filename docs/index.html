@@ -207,6 +207,39 @@
   .listening-indicator.on { color: var(--ok); }
   .listening-indicator.on .dot { animation: pulse-rec 1.4s infinite; }
   .listening-indicator.err { color: var(--err); }
+  /* Petite onde sonore animée à la place du simple point, uniquement quand
+     la connexion est bien active : plus parlant qu'un point qui clignote. */
+  .listening-indicator .bars { display: none; align-items: flex-end; gap: 2px; height: 10px; }
+  .listening-indicator.on .dot { display: none; }
+  .listening-indicator.on .bars { display: inline-flex; }
+  .listening-indicator .bars span { width: 2px; background: currentColor; animation: listen-bar 0.9s ease-in-out infinite; }
+  .listening-indicator .bars span:nth-child(2) { animation-delay: .15s; }
+  .listening-indicator .bars span:nth-child(3) { animation-delay: .3s; }
+  @keyframes listen-bar { 0%, 100% { height: 3px; } 50% { height: 10px; } }
+  /* Entrée douce des cartes de suggestion (fondu + léger glissement),
+     plutôt qu'une apparition brute en haut de liste. */
+  .item.card-in { animation: card-in .3s ease; }
+  @keyframes card-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  /* Petit halo qui pulse une fois à l'arrivée d'une réponse jugée fiable
+     (sources trouvées + réponse pas incertaine), repère visuel instantané. */
+  .item.conf-high { animation: conf-halo .6s ease; }
+  @keyframes conf-halo { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,.5); } 100% { box-shadow: 0 0 0 8px rgba(34,197,94,0); } }
+  /* Petit fondu à l'arrivée sur un nouvel écran (réglages → direct →
+     relecture), au lieu d'un affichage brut. */
+  .fade-in { animation: fade-in .35s ease; }
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  input[type=checkbox].cb-pop { animation: cb-pop .25s ease; }
+  @keyframes cb-pop { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+  /* Balayage lumineux sur le bouton pendant un appel IA : la durée réelle
+     dépend du réseau/modèle, donc un indicateur indéterminé (pas une barre
+     calée sur une durée fixe) plutôt qu'un faux remplissage. */
+  button.ai-progress { position: relative; overflow: hidden; }
+  button.ai-progress::after {
+    content: ''; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.25), transparent);
+    animation: ai-progress-sweep 1.1s linear infinite;
+  }
+  @keyframes ai-progress-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
   button.danger { background: transparent; border: 1px solid #5c2626; color: var(--err); }
   button.small { padding: 5px 10px; font-size: 12px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
@@ -625,7 +658,7 @@
           <button id="micIsMeBtn" class="secondary" type="button" title="À utiliser sans casque : si le micro capte quelqu'un d'autre que toi, dis-le ici.">🙋 Au micro : c'est moi</button>
           <button id="resumeSysAudioBtn" class="secondary hidden" type="button">🔁 Repartager le son système</button>
           <span id="meetingClock" class="meeting-clock" title="Durée de la réunion">00:00</span>
-          <span id="listeningIndicator" class="listening-indicator" title="État de la connexion Deepgram (micro + son système)"><span class="dot"></span><span class="txt">Connexion…</span></span>
+          <span id="listeningIndicator" class="listening-indicator" title="État de la connexion Deepgram (micro + son système)"><span class="dot"></span><span class="bars"><span></span><span></span><span></span></span><span class="txt">Connexion…</span></span>
           <label style="display:flex; align-items:center; gap:6px; color:var(--text); margin:0;">
             <input type="checkbox" id="translateEnabledLive" style="width:auto;" />
             🌐 Traduire en direct
@@ -1947,15 +1980,22 @@
     }
     maybeSuggest(last, 'Dernier passage', false, true);
   });
-  function askFreeQuestion() {
+  async function askFreeQuestion() {
     const q = freeChatInput.value.trim();
     if (!q) return;
     freeChatInput.value = '';
-    // Une question posée à la main peut porter sur une réunion passée, pas
-    // seulement sur la discussion en cours : on cherche aussi dans tout
-    // l'historique (toutes discussions confondues) et on glisse ce qu'on
-    // trouve dans le contexte, en plus du contexte habituel de la discussion.
-    maybeSuggest(q, 'Question libre', false, true, false, historySearchContext(q));
+    freeChatBtn.disabled = true;
+    freeChatBtn.classList.add('ai-progress');
+    try {
+      // Une question posée à la main peut porter sur une réunion passée, pas
+      // seulement sur la discussion en cours : on cherche aussi dans tout
+      // l'historique (toutes discussions confondues) et on glisse ce qu'on
+      // trouve dans le contexte, en plus du contexte habituel de la discussion.
+      await maybeSuggest(q, 'Question libre', false, true, false, historySearchContext(q));
+    } finally {
+      freeChatBtn.disabled = false;
+      freeChatBtn.classList.remove('ai-progress');
+    }
   }
   freeChatBtn.addEventListener('click', askFreeQuestion);
   freeChatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') askFreeQuestion(); });
@@ -2999,6 +3039,7 @@
     revealedLive = true;
     setupView.classList.add('hidden');
     liveView.classList.remove('hidden');
+    liveView.classList.add('fade-in');
     setStatus('Connecté à Deepgram. Transcription en cours...', 'ok');
     meetingStartedAt = Date.now();
     recordingStartedAt = 0;
@@ -3661,7 +3702,7 @@
 
     const similar = findSimilarPast(trigger);
     const card = document.createElement('div');
-    card.className = 'item';
+    card.className = 'item card-in';
     card.innerHTML =
       '<div class="q">' + escapeHtml(label) + ' : "' + escapeHtml(trigger) + '"' +
       (addressed ? ' <span class="badge addressed">👉 On vous parle</span>' : '') + '</div>' +
@@ -4498,6 +4539,7 @@
     }
 
     finalizeView.classList.remove('hidden');
+    finalizeView.classList.add('fade-in');
 
     // Recap auto : décisions / actions / questions générées tout de suite,
     // sans attendre un clic — on ne bloque pas sur son résultat (await
@@ -4770,7 +4812,12 @@
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = a.done;
-      cb.addEventListener('change', () => { actions[i].done = cb.checked; });
+      cb.addEventListener('change', () => {
+        actions[i].done = cb.checked;
+        // Petit "pop" quand on coche, repère visuel immédiat sans attendre
+        // de relire la liste.
+        if (cb.checked) { cb.classList.remove('cb-pop'); void cb.offsetWidth; cb.classList.add('cb-pop'); }
+      });
       const txt = document.createElement('input');
       txt.type = 'text';
       txt.value = a.text;
@@ -4845,6 +4892,7 @@
     finalizeView.classList.add('hidden');
     showStep();
     setupView.classList.remove('hidden');
+    setupView.classList.add('fade-in');
     setStatus('Réunion enregistrée. Prêt pour la suivante.', 'ok');
   });
 
