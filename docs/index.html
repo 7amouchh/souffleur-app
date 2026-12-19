@@ -4036,6 +4036,28 @@
     });
     return bestScore >= 0.5 ? best : null;
   }
+  // Repère qu'un point resté sans réponse (du pulse en direct) a déjà été
+  // évoqué dans une réunion PRÉCÉDENTE de la MÊME discussion/sujet (contrairement
+  // à findSimilarPast ci-dessus, qui compare aux questions posées au souffleur,
+  // toutes discussions confondues) — signal : "déjà soulevé, toujours pas réglé",
+  // sans attendre que l'utilisateur pense à demander lui-même au souffleur.
+  function findPastMentionInSameDiscussion(text) {
+    const topicName = (topicInput && topicInput.value || '').trim();
+    if (!topicName) return null;
+    const words = normalizeQ(text);
+    if (words.length < 2) return null;
+    const candidates = loadHistory().filter((m) => subjectMatchesTopic(m.topic, topicName));
+    if (!candidates.length) return null;
+    let best = null, bestScore = 0;
+    candidates.forEach((m) => {
+      const haystack = new Set(normalizeQ((m.summary || '') + ' ' + (m.correctedText || '')));
+      if (!haystack.size) return;
+      const hit = words.filter((w) => haystack.has(w)).length;
+      const score = hit / words.length;
+      if (score > bestScore) { bestScore = score; best = m; }
+    });
+    return bestScore >= 0.55 ? best : null;
+  }
   // Recherche libre dans TOUT l'historique (toutes discussions/sujets
   // confondus), pas seulement celui de la discussion en cours (déjà couvert
   // par fullAiContext/getDaijourSubjectContext/getStandardDiscussionContext,
@@ -4578,7 +4600,15 @@
     }
     // Alertes : uniquement ce qui est NOUVEAU depuis le pulse précédent,
     // pour ne pas répéter les mêmes éléments à chaque mise à jour.
-    unanswered.filter((u) => !dashPrevUnanswered.includes(u)).forEach((u) => pushDashAlert('🕳️ Sans réponse : ' + u, 'warn'));
+    unanswered.filter((u) => !dashPrevUnanswered.includes(u)).forEach((u) => {
+      pushDashAlert('🕳️ Sans réponse : ' + u, 'warn');
+      const past = findPastMentionInSameDiscussion(u);
+      if (past) {
+        const d = new Date(past.date).toLocaleDateString('fr-FR');
+        pushDashAlert('🔁 Déjà abordé le ' + d + ', toujours sans réponse : ' + u, 'warn');
+        pushDashTimelineEvent('🔁 Sujet récurrent', u + ' — déjà vu le ' + d + ', non résolu', 'warn');
+      }
+    });
     facts.filter((f) => !dashPrevFacts.includes(f)).forEach((f) => pushDashAlert('🔢 ' + f, 'fact'));
     if (nextStepText && nextStepText !== dashPrevNextStep) pushDashAlert('➡️ ' + nextStepText, '');
     // Frise : un repère par pulse, avec le point le plus parlant du moment
