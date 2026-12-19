@@ -2631,9 +2631,20 @@
       if (stdHist) {
         parts.push('Historique des réunions précédentes sur cette même discussion ("' + topicInput.value.trim() + '") :\n' + capText(stdHist, CTX_PART_BUDGET));
       }
-      const stdKbText = (standardKb[selectedStandardDiscussion] || '').trim();
-      if (stdKbText) {
-        parts.push('Base de connaissance de cette discussion ("' + topicInput.value.trim() + '") :\n' + capText(stdKbText, CTX_PART_BUDGET));
+      // RAG scopé à cette discussion : même logique que Daijour (passages
+      // les plus pertinents trouvés par recherche sémantique sur TOUT ce
+      // qui est déposé dans Standard/<discussion>) ; sinon on retombe sur
+      // standardKb, la base tronquée à 4000 caractères — jamais rien de cassé.
+      const stdScope = 'standard:' + selectedStandardDiscussion;
+      const stdRagPool = ragIndex.some((c) => (c.scope || 'daijour') === stdScope);
+      const stdRagCtx = (selectedStandardDiscussion && stdRagPool) ? await ragRetrieveContext(ragQueryText, stdScope) : '';
+      if (stdRagCtx) {
+        parts.push('Base de connaissance de cette discussion ("' + topicInput.value.trim() + '" — passages les plus pertinents trouvés) :\n' + capText(stdRagCtx, RAG_CTX_BUDGET));
+      } else {
+        const stdKbText = (standardKb[selectedStandardDiscussion] || '').trim();
+        if (stdKbText) {
+          parts.push('Base de connaissance de cette discussion ("' + topicInput.value.trim() + '") :\n' + capText(stdKbText, CTX_PART_BUDGET));
+        }
       }
     }
     if (meetingType === 'entretien') {
@@ -2654,7 +2665,7 @@
       // coupe) ; sinon (pas d'index, pas de requête, ou échec de la
       // recherche) on retombe sur driveKbText, la base tronquée à 4000
       // caractères calculée dans performDriveSync() — jamais rien de cassé.
-      const ragCtx = ragIndex.length ? await ragRetrieveContext(ragQueryText) : '';
+      const ragCtx = ragIndex.length ? await ragRetrieveContext(ragQueryText, 'daijour') : '';
       if (ragCtx) {
         parts.push('Base de connaissance (Drive — passages les plus pertinents trouvés) :\n' + capText(ragCtx, RAG_CTX_BUDGET));
       } else if (driveKbText.trim()) {
@@ -2839,6 +2850,16 @@
     });
     standardKb[name] = parts.join('\n\n');
     saveStandardKb();
+    // Indexation RAG de cette discussion (en tâche de fond, scope dédié —
+    // voir buildRagIndex/ragRetrieveContext) : même mécanisme que la base
+    // Daijour, pour que les réponses puisent dans TOUT ce qui est déposé
+    // ici (pas seulement les 4000 premiers caractères de standardKb).
+    const ragGeminiKey = geminiKeyEl.value.trim();
+    if (ragGeminiKey) {
+      buildRagIndex(data.files, ragGeminiKey, 'standard:' + name).catch((e) => {
+        console.warn('Indexation RAG (discussion "' + name + '") échouée, la base tronquée reste utilisée en secours :', e);
+      });
+    }
   }
   // Supprime (corbeille) le dossier Standard/<name> sur Drive.
   async function deleteStandardFolderInDrive(name) {
@@ -3082,7 +3103,7 @@
       // plus bas, branchés dans fullAiContext().
       const ragGeminiKey = geminiKeyEl.value.trim();
       if (ragGeminiKey) {
-        buildRagIndex(fresh.concat(base), ragGeminiKey).catch((e) => {
+        buildRagIndex(fresh.concat(base), ragGeminiKey, 'daijour').catch((e) => {
           console.warn('Indexation RAG échouée, on garde la base tronquée en secours :', e);
           updateRagStatus('Erreur d\'indexation : ' + e.message + ' (la base tronquée à 4000 caractères reste utilisée en attendant).');
         });
@@ -3128,6 +3149,7 @@
   let ragIndex = [];
   let ragIndexBuiltAt = null;
   let lastRagSources = []; // titres des derniers passages RAG utilisés pour une réponse (affichage "sources")
+  let lastRagScope = ''; // scope correspondant (voir buildRagIndex) — évite de confondre deux discussions qui auraient un titre de section identique
   // Morceaux vus à la dernière indexation mais pas encore vectorisés (quota
   // dépassé, etc.) — seront retentés à la prochaine synchro, voir buildRagIndex.
   let ragIndexPending = 0;
@@ -3178,7 +3200,11 @@
   // section "## Titre" (même règle que pour les "sources" affichées sous
   // les réponses), re-découpé si trop volumineux, avec le chemin du
   // fichier et sa date de modif gardés pour pouvoir citer la provenance.
-  function chunkDriveFileForRag(file) {
+  // scope isole les bases entre elles dans l'index RAG commun : 'daijour'
+  // pour la base Daijour, 'standard:<discussion>' pour chaque discussion
+  // Standard/Entretien — pour qu'une discussion ne voie jamais le contenu
+  // d'une autre, ni celui de Daijour.
+  function chunkDriveFileForRag(file, scope) {
     const text = (file.text || '').trim();
     if (!text) return [];
     const sections = text.split(SECTION_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
@@ -3193,6 +3219,7 @@
           modified: file.modified || '',
           title: subParts.length > 1 ? (baseTitle + ' (partie ' + (j + 1) + '/' + subParts.length + ')') : baseTitle,
           text: part,
+          scope: scope || 'daijour',
         });
       });
     });
@@ -3318,12 +3345,18 @@
   // la page) redemanderait un embedding Gemini pour TOUTE la base à chaque
   // fois — coûteux et lent pour rien, alors que la plupart des fichiers
   // n'ont pas changé d'une semaine à l'autre.
-  async function buildRagIndex(files, geminiKey) {
+  // scope (par défaut 'daijour') : ne remplace QUE les chunks de ce scope
+  // dans ragIndex, pour que les autres bases (Daijour + chaque discussion
+  // Standard/Entretien) déjà indexées restent intactes — un seul index
+  // partagé, cloisonné par scope plutôt qu'un index par discussion.
+  async function buildRagIndex(files, geminiKey, scope) {
+    scope = scope || 'daijour';
     const chunks = [];
-    files.forEach((f) => { chunkDriveFileForRag(f).forEach((c) => chunks.push(c)); });
-    if (!chunks.length) { ragIndex = []; updateRagStatus(); return; }
+    files.forEach((f) => { chunkDriveFileForRag(f, scope).forEach((c) => chunks.push(c)); });
+    const others = ragIndex.filter((c) => (c.scope || 'daijour') !== scope);
+    if (!chunks.length) { ragIndex = others; updateRagStatus(); return; }
     const prevByKey = new Map();
-    ragIndex.forEach((c) => prevByKey.set(c.source + '|||' + c.title, c));
+    ragIndex.forEach((c) => { if ((c.scope || 'daijour') === scope) prevByKey.set(c.source + '|||' + c.title, c); });
     const toEmbed = [];
     chunks.forEach((c) => {
       const prev = prevByKey.get(c.source + '|||' + c.title);
@@ -3337,8 +3370,9 @@
       const vectors = await ragEmbedBatch(geminiKey, toEmbed.map((c) => c.text), 'RETRIEVAL_DOCUMENT');
       toEmbed.forEach((c, i) => { c.vector = vectors[i] || null; });
     }
-    ragIndex = chunks.filter((c) => c.vector);
-    ragIndexPending = chunks.length - ragIndex.length;
+    const embedded = chunks.filter((c) => c.vector);
+    ragIndexPending = chunks.length - embedded.length;
+    ragIndex = others.concat(embedded);
     ragIndexBuiltAt = new Date().toISOString();
     ragCacheSave({ builtAt: ragIndexBuiltAt, chunks: ragIndex });
     // Si un fichier est connecté (voir plus bas), on y réécrit automatiquement
@@ -3354,15 +3388,19 @@
   // s'intégrer sans changement dans fullAiContext()). Chaîne vide si
   // l'index est vide, si la clé manque, ou en cas d'échec réseau — pour
   // que l'appelant retombe alors sur driveKbText (fallback).
-  async function ragRetrieveContext(queryText) {
+  // scope : ne cherche que dans les chunks de ce scope (voir buildRagIndex).
+  async function ragRetrieveContext(queryText, scope) {
     lastRagSources = [];
-    if (!ragIndex.length || !queryText || !queryText.trim()) return '';
+    scope = scope || 'daijour';
+    lastRagScope = scope;
+    const pool = ragIndex.filter((c) => (c.scope || 'daijour') === scope);
+    if (!pool.length || !queryText || !queryText.trim()) return '';
     const geminiKey = geminiKeyEl.value.trim();
     if (!geminiKey) return '';
     try {
       const qVec = await ragEmbedOne(geminiKey, queryText.slice(0, 2000), 'RETRIEVAL_QUERY');
       if (!qVec) return '';
-      const scored = ragIndex
+      const scored = pool
         .map((c) => ({ c, score: cosineSim(qVec, c.vector) }))
         .sort((a, b) => b.score - a.score)
         .slice(0, RAG_TOP_K)
@@ -4734,12 +4772,13 @@
         return;
       }
       const uncertain = shortText.length < 20 || UNCERTAIN_RE.test(shortText);
-      // Si le RAG a servi pour cette réponse (réunion Daijour, index non
-      // vide), les vraies sources utilisées sont celles retrouvées par la
-      // recherche sémantique (lastRagSources) — plus fiable que le
-      // recoupement par mots-clés, qui reste le filet de secours sinon.
+      // Si le RAG a servi pour cette réponse (Daijour ou une discussion
+      // Standard/Entretien indexée), les vraies sources utilisées sont
+      // celles retrouvées par la recherche sémantique (lastRagSources) —
+      // plus fiable que le recoupement par mots-clés, qui reste le filet
+      // de secours sinon.
       const kbText = sourceKbText();
-      const usingRagSources = meetingType === 'daijour' && ragIndex.length && lastRagSources.length;
+      const usingRagSources = ragIndex.length && lastRagSources.length;
       const sources = usingRagSources ? lastRagSources.slice() : (kbText ? relevantSectionTitles(kbText, trigger) : []);
       // Carte colorée selon le niveau de confiance : verte si on a trouvé
       // des sources dans la base ET que la réponse ne se dit pas elle-même
@@ -4832,7 +4871,7 @@
               sourceTextEl.dataset.open = '';
               return;
             }
-            const ragChunk = usingRagSources ? ragIndex.find((c) => c.title === title) : null;
+            const ragChunk = usingRagSources ? ragIndex.find((c) => c.title === title && (c.scope || 'daijour') === lastRagScope) : null;
             sourceTextEl.textContent = (ragChunk ? ragChunk.text : sectionFullText(kbText, title)) || 'Source introuvable.';
             sourceTextEl.classList.remove('hidden');
             sourceTextEl.dataset.open = title;
