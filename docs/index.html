@@ -3103,7 +3103,14 @@
   const RAG_EMBED_DIM = 768;
   const RAG_TOP_K = 5;
   const RAG_MIN_SCORE = 0.3;
-  const RAG_BATCH_SIZE = 20; // morceaux par appel batchEmbedContents
+  // Les audits complets (parties 2 à 6 de base-souffleur.md) sont de GROS
+  // morceaux (plusieurs dizaines de milliers de caractères chacun) : avec un
+  // lot de 20 morceaux à 8000 caractères, UN SEUL appel pouvait à lui seul
+  // dépasser le quota gratuit Gemini (30000 tokens/minute) — aucune attente
+  // n'y change rien si la requête est déjà plus grosse que tout le quota.
+  // Lot plus petit + morceaux plus courts pour rester large en dessous.
+  const RAG_BATCH_SIZE = 5; // morceaux par appel batchEmbedContents
+  const RAG_CHUNK_CHAR_CAP = 3000; // caractères envoyés à l'embedding par morceau
 
   // Index RAG en mémoire : [{source, modified, title, text, vector}].
   let ragIndex = [];
@@ -3117,6 +3124,8 @@
     if (extra) { ragStatusEl.textContent = extra; return; }
     if (!geminiKeyEl.value.trim()) {
       ragStatusEl.textContent = 'Non activé — ajoute une clé Gemini ci-dessus pour indexer toute la base Drive.';
+    } else if (!ragIndex.length && ragIndexPending) {
+      ragStatusEl.textContent = 'Quota Gemini atteint pendant l\'indexation (' + ragIndexPending + ' passage(s) en attente) — resynchronise dans une minute ou deux, le temps que le quota gratuit se renouvelle.';
     } else if (!ragIndex.length) {
       ragStatusEl.textContent = 'Clé Gemini présente, indexation pas encore faite — synchronise avec Drive pour lancer la première indexation.';
     } else {
@@ -3160,7 +3169,7 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            content: { parts: [{ text: text.slice(0, 8000) }] },
+            content: { parts: [{ text: text.slice(0, RAG_CHUNK_CHAR_CAP) }] },
             taskType: taskType,
             outputDimensionality: RAG_EMBED_DIM,
           }),
@@ -3192,7 +3201,7 @@
               body: JSON.stringify({
                 requests: slice.map((t) => ({
                   model: 'models/' + RAG_EMBED_MODEL,
-                  content: { parts: [{ text: t.slice(0, 8000) }] },
+                  content: { parts: [{ text: t.slice(0, RAG_CHUNK_CHAR_CAP) }] },
                   taskType: taskType,
                   outputDimensionality: RAG_EMBED_DIM,
                 })),
