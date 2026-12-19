@@ -388,6 +388,8 @@
   }
   .dash-alert-item.fact { border-left-color: var(--accent-2); }
   .dash-alert-item.warn { border-left-color: #f5a524; }
+  .dash-alert-item.linked { border-left-color: var(--tr-color, #60a5fa); cursor: pointer; }
+  .dash-alert-item.linked:hover { text-decoration: underline; }
   @keyframes dash-slide-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
   #suggestions .item {
     background: var(--item-bg);
@@ -2344,6 +2346,7 @@
       meetingClockEl.textContent = formatClock(Date.now() - meetingStartedAt);
       renderRecentFeed(); // fait glisser la fenêtre des "5 dernières minutes" même sans nouvelle ligne
       updateDashLiveStats(); // rythme + équilibre de parole, recalculés en continu
+      checkLinkedDiscussionMentions(); // détecte la mention d'une autre discussion connue
     }, 1000);
   }
   function stopMeetingClock() {
@@ -4539,6 +4542,8 @@
     dashPrevUnanswered = [];
     dashPrevFacts = [];
     dashPrevNextStep = '';
+    dashLinkedDiscCheckedIdx = 0;
+    dashAlertedLinkedDiscussions = new Set();
     [dashMPointsEl, dashMUnansweredEl, dashMFactsEl, dashMQuestionsEl].forEach((el) => { if (el) el.textContent = '0'; });
     if (dashRhythmBarEl) dashRhythmBarEl.style.width = '0%';
     if (dashRhythmLabelEl) dashRhythmLabelEl.textContent = 'Posé';
@@ -4549,15 +4554,55 @@
     if (dashTimelineDetailEl) dashTimelineDetailEl.textContent = "Pas encore d'évènement détecté.";
     if (dashAlertsEl) dashAlertsEl.innerHTML = '<div class="hint">Rien à signaler pour l\'instant.</div>';
   }
-  function pushDashAlert(text, cls) {
+  // linkTopic (optionnel) : nom d'une AUTRE discussion — rend l'alerte
+  // cliquable pour sauter directement sur son historique filtré, au lieu de
+  // juste la mentionner en passant.
+  function pushDashAlert(text, cls, linkTopic) {
     if (!dashAlertsEl) return;
     const empty = dashAlertsEl.querySelector('.hint');
     if (empty) empty.remove();
     const item = document.createElement('div');
-    item.className = 'dash-alert-item' + (cls ? ' ' + cls : '');
+    item.className = 'dash-alert-item' + (cls ? ' ' + cls : '') + (linkTopic ? ' linked' : '');
     item.textContent = text;
+    if (linkTopic) {
+      item.title = 'Ouvrir l\'historique de « ' + linkTopic + ' »';
+      item.addEventListener('click', () => {
+        tabHistoryBtn.click();
+        setTimeout(() => {
+          historyFilterDiscussionEl.value = linkTopic;
+          renderHistory();
+        }, 0);
+      });
+    }
     dashAlertsEl.appendChild(item);
     while (dashAlertsEl.children.length > 8) dashAlertsEl.removeChild(dashAlertsEl.firstChild);
+  }
+  // Repère qu'une AUTRE discussion/sujet connu (pas celle en cours) a été
+  // évoqué en passant pendant la réunion — ex. on parle d'un autre client/
+  // projet au détour d'une phrase — et propose un lien rapide vers son
+  // historique plutôt que d'avoir à le rechercher soi-même plus tard.
+  let dashLinkedDiscCheckedIdx = 0;
+  let dashAlertedLinkedDiscussions = new Set();
+  function checkLinkedDiscussionMentions() {
+    if (!finalizedLines.length || dashLinkedDiscCheckedIdx >= finalizedLines.length) return;
+    const currentTopic = (topicInput && topicInput.value || '').trim().toLowerCase();
+    const names = new Set();
+    allDaijourDiscussions().forEach((d) => { if (d.name) names.add(d.name); });
+    standardDiscussions.forEach((d) => { if (d.name) names.add(d.name); });
+    const newLines = finalizedLines.slice(dashLinkedDiscCheckedIdx);
+    dashLinkedDiscCheckedIdx = finalizedLines.length;
+    if (!names.size || !newLines.length) return;
+    const text = newLines.map((l) => l.text || '').join(' ').toLowerCase();
+    names.forEach((name) => {
+      const nameLower = name.trim().toLowerCase();
+      if (!nameLower || nameLower === currentTopic || dashAlertedLinkedDiscussions.has(nameLower)) return;
+      const escaped = nameLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp('(^|[^a-zà-ö0-9])' + escaped + '([^a-zà-ö0-9]|$)', 'i');
+      if (re.test(text)) {
+        dashAlertedLinkedDiscussions.add(nameLower);
+        pushDashAlert('🔗 Discussion liée mentionnée : ' + name, '', name);
+      }
+    });
   }
   function pushDashTimelineEvent(label, detail, type) {
     if (!dashTimelineEl || !recordingStartedAt) return;
