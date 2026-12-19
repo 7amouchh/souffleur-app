@@ -22,7 +22,9 @@
     --warn: #f5a524;
     --ok: #22c55e;
     --err: #ef4444;
-    --input-bg: #0e1016;
+    --input-bg: #1a1e29;
+    --input-border: #333a4c;
+    --heading: #c7cbda;
     --selected-bg: #1a1430;
     --item-bg: #15101f;
     --item-text: #e8eaf0;
@@ -32,7 +34,9 @@
     --panel-glass: rgba(18,15,28,.68);
   }
   html[data-theme="light"] {
-    --input-bg: #f3f4f7;
+    --input-bg: #e9ebf2;
+    --input-border: #c7cbda;
+    --heading: #3a3d4d;
     --selected-bg: #efeaff;
     --bg: #fbfbfc;
     --panel: #ffffff;
@@ -154,9 +158,9 @@
     pointer-events: none;
   }
   .panel > * { position: relative; }
-  .panel h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .panel h2 { font-size: 14px; margin: 0 0 12px; color: var(--heading); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .section-summary {
-    font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600;
+    font-size: 14px; margin: 0 0 12px; color: var(--heading); font-weight: 600;
     text-transform: uppercase; letter-spacing: .04em; cursor: pointer; list-style: none;
   }
   .section-summary::-webkit-details-marker { display: none; }
@@ -168,7 +172,7 @@
   input[type=text], input[type=password], textarea, select {
     width: 100%;
     background: var(--input-bg);
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     color: var(--text);
     border-radius: 9px;
     padding: 9px 12px;
