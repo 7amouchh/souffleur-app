@@ -1184,12 +1184,6 @@
       <h2>Index RAG (recherche sémantique dans la base Drive)</h2>
       <div class="hint">Avec une clé Gemini renseignée ci-dessus, chaque synchronisation Drive indexe maintenant TOUTE la base (fini la coupe à 4000 caractères) : à chaque question, seuls les passages les plus pertinents sont envoyés à l'IA au lieu de tout tasser dans le prompt. Sans clé Gemini, l'ancien comportement (coupe à 4000 caractères) reste utilisé automatiquement, rien ne casse.</div>
       <div class="status" id="ragStatus">Non activé.</div>
-      <div class="hint">Teste une question sans attendre une vraie réunion : vois quels passages de la base seraient retrouvés et à quel point ils sont jugés pertinents.</div>
-      <div class="controls">
-        <input type="text" id="ragTestInput" placeholder="Tape une question à tester…" style="flex:1;min-width:160px;">
-        <button class="secondary small" id="ragTestBtn" type="button">🔍 Tester</button>
-      </div>
-      <div id="ragTestResults"></div>
       <div class="hint">Connecte un fichier sur ton PC pour que l'index (les passages + leurs vecteurs) y soit automatiquement sauvegardé à chaque ré-indexation — un vrai fichier visible, pas seulement caché dans le navigateur. Choisis-le dans un dossier déjà synchronisé par Drive/OneDrive pour le retrouver automatiquement sur un autre PC, sans tout ré-indexer (donc sans repayer les appels Gemini).</div>
       <div class="status" id="ragFsStatus">Non connecté — l'index reste seulement en cache local (ce navigateur).</div>
       <div class="controls" id="ragFsActionsNone">
@@ -1435,9 +1429,6 @@
   const ragFsReloadBtn = $('ragFsReloadBtn');
   const ragFsForgetBtn = $('ragFsForgetBtn');
   const ragFsReconnectBtn = $('ragFsReconnectBtn');
-  const ragTestInput = $('ragTestInput');
-  const ragTestBtn = $('ragTestBtn');
-  const ragTestResultsEl = $('ragTestResults');
   const pickAudioFolderBtn = $('pickAudioFolderBtn');
   const changeAudioFolderBtn = $('changeAudioFolderBtn');
   const audioFolderStatusEl = $('audioFolderStatus');
@@ -3344,6 +3335,7 @@
     // le nouvel index — aucune action manuelle requise.
     if (ragFileHandle) ragFsWriteNow();
     updateRagStatus();
+    ragAutoHealthCheck().catch(() => {}); // ne bloque pas l'indexation ; n'alerte que si ça semble cassé
   }
 
   // Recherche par similarité : embedde la question/le contexte courant,
@@ -3373,15 +3365,15 @@
     }
   }
 
-  // Testeur manuel (panneau RAG) : même recherche que ragRetrieveContext,
-  // mais pour affichage — garde tous les scores (même sous le seuil) pour
-  // comprendre pourquoi un passage n'est pas retrouvé, sans attendre une
-  // vraie réunion.
+  // Recherche utilisée par la vérification automatique (ragAutoHealthCheck
+  // ci-dessous) : même recherche que ragRetrieveContext, mais garde tous
+  // les scores (même sous le seuil) pour pouvoir juger la qualité de
+  // l'index sans attendre une vraie réunion.
   async function ragTestQuery(queryText) {
     if (!ragIndex.length) return { error: 'Index RAG vide — synchronise d\'abord avec Drive.' };
     const geminiKey = geminiKeyEl.value.trim();
     if (!geminiKey) return { error: 'Renseigne une clé Gemini ci-dessus.' };
-    if (!queryText || !queryText.trim()) return { error: 'Tape une question à tester.' };
+    if (!queryText || !queryText.trim()) return { error: 'Question de test vide.' };
     try {
       const qVec = await ragEmbedOne(geminiKey, queryText.slice(0, 2000), 'RETRIEVAL_QUERY');
       if (!qVec) return { error: 'Échec de la vectorisation de la question.' };
@@ -3407,32 +3399,35 @@
   });
   geminiKeyEl.addEventListener('input', () => updateRagStatus());
 
-  if (ragTestBtn) {
-    async function runRagTest() {
-      const q = (ragTestInput.value || '').trim();
-      ragTestBtn.disabled = true;
-      ragTestResultsEl.innerHTML = '<span class="spinner"></span>';
-      const { error, results } = await ragTestQuery(q);
-      ragTestBtn.disabled = false;
-      if (error) {
-        ragTestResultsEl.innerHTML = '<div class="hint">' + escapeHtml(error) + '</div>';
-        return;
-      }
-      if (!results || !results.length) {
-        ragTestResultsEl.innerHTML = '<div class="hint">Aucun passage trouvé.</div>';
-        return;
-      }
-      ragTestResultsEl.innerHTML = results.map((r) => {
-        const pct = Math.round(r.score * 100);
-        const below = r.score <= RAG_MIN_SCORE;
-        return '<div class="status" style="margin-top:6px;">' +
-          (below ? '⚪' : '🟢') + ' <strong>' + pct + '%</strong> — ' + escapeHtml(r.title) +
-          (below ? ' <span class="hint">(sous le seuil, pas envoyé à l\'IA)</span>' : '') +
-          '</div>';
-      }).join('');
+  // Vérification automatique de la qualité de l'index, lancée toute seule
+  // après chaque (ré-)indexation — pas de question à taper, rien à faire :
+  // on reprend quelques passages déjà indexés au hasard, on les recherche
+  // avec leur propre titre comme question, et on vérifie qu'on les
+  // retrouve bien en tête avec un bon score. Si la recherche sémantique
+  // est cassée (mauvaise clé, index corrompu, etc.), ça se voit ici sans
+  // attendre une vraie réunion ; si tout va bien, on ne touche à rien et
+  // le statut normal (nombre de passages indexés) reste affiché.
+  async function ragAutoHealthCheck() {
+    if (!ragIndex.length) return;
+    const sampleSize = Math.min(3, ragIndex.length);
+    const step = Math.max(1, Math.floor(ragIndex.length / sampleSize));
+    const samples = [];
+    for (let i = 0; i < sampleSize; i++) samples.push(ragIndex[i * step]);
+    let failures = 0;
+    let worstPct = 100;
+    for (const c of samples) {
+      const { error, results } = await ragTestQuery(c.title);
+      if (error || !results || !results.length) { failures++; continue; }
+      const self = results.find((r) => r.title === c.title);
+      const pct = Math.round((self ? self.score : 0) * 100);
+      if (pct < worstPct) worstPct = pct;
+      if (!self || self.score < 0.5) failures++;
     }
-    ragTestBtn.addEventListener('click', runRagTest);
-    ragTestInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') runRagTest(); });
+    if (failures > 0) {
+      updateRagStatus('⚠️ Vérification auto après synchro : ' + failures + '/' + samples.length +
+        ' passage(s) test non retrouvés correctement (score le plus bas : ' + worstPct + '%) — ' +
+        'la recherche sémantique RAG semble défaillante, resynchronise ou vérifie la clé Gemini.');
+    }
   }
 
   // Synchronisation AUTOMATIQUE de l'index RAG sur un fichier du PC — même
