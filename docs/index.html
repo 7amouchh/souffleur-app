@@ -1180,6 +1180,25 @@
       <div class="hint" id="driveSyncStatus"></div>
     </div>
 
+    <div class="panel settings-cat-panel hidden" data-settings-cat="sauvegarde">
+      <h2>Index RAG (recherche sémantique dans la base Drive)</h2>
+      <div class="hint">Avec une clé Gemini renseignée ci-dessus, chaque synchronisation Drive indexe maintenant TOUTE la base (fini la coupe à 4000 caractères) : à chaque question, seuls les passages les plus pertinents sont envoyés à l'IA au lieu de tout tasser dans le prompt. Sans clé Gemini, l'ancien comportement (coupe à 4000 caractères) reste utilisé automatiquement, rien ne casse.</div>
+      <div class="status" id="ragStatus">Non activé.</div>
+      <div class="hint">Connecte un fichier sur ton PC pour que l'index (les passages + leurs vecteurs) y soit automatiquement sauvegardé à chaque ré-indexation — un vrai fichier visible, pas seulement caché dans le navigateur. Choisis-le dans un dossier déjà synchronisé par Drive/OneDrive pour le retrouver automatiquement sur un autre PC, sans tout ré-indexer (donc sans repayer les appels Gemini).</div>
+      <div class="status" id="ragFsStatus">Non connecté — l'index reste seulement en cache local (ce navigateur).</div>
+      <div class="controls" id="ragFsActionsNone">
+        <button class="secondary small" id="ragFsCreateBtn" type="button">📁 Créer le fichier d'index ici</button>
+        <button class="secondary small" id="ragFsOpenBtn" type="button">📂 Se connecter à un fichier existant</button>
+      </div>
+      <div class="controls hidden" id="ragFsActionsConnected">
+        <button class="secondary small" id="ragFsReloadBtn" type="button">🔄 Recharger depuis le fichier</button>
+        <button class="secondary small" id="ragFsForgetBtn" type="button">❌ Oublier ce fichier</button>
+      </div>
+      <div class="controls hidden" id="ragFsActionsPermission">
+        <button class="small" id="ragFsReconnectBtn" type="button">🔓 Reconnecter (1 clic)</button>
+      </div>
+    </div>
+
     <div class="panel settings-cat-panel hidden" data-settings-cat="live">
       <h2>Audio des réunions sur ton PC (optionnel)</h2>
       <div class="hint">
@@ -1400,6 +1419,16 @@
   const driveTokenEl = $('driveToken');
   const driveSyncBtn = $('driveSyncBtn');
   const driveSyncStatusEl = $('driveSyncStatus');
+  const ragStatusEl = $('ragStatus');
+  const ragFsStatusEl = $('ragFsStatus');
+  const ragFsActionsNoneEl = $('ragFsActionsNone');
+  const ragFsActionsConnectedEl = $('ragFsActionsConnected');
+  const ragFsActionsPermissionEl = $('ragFsActionsPermission');
+  const ragFsCreateBtn = $('ragFsCreateBtn');
+  const ragFsOpenBtn = $('ragFsOpenBtn');
+  const ragFsReloadBtn = $('ragFsReloadBtn');
+  const ragFsForgetBtn = $('ragFsForgetBtn');
+  const ragFsReconnectBtn = $('ragFsReconnectBtn');
   const pickAudioFolderBtn = $('pickAudioFolderBtn');
   const changeAudioFolderBtn = $('changeAudioFolderBtn');
   const audioFolderStatusEl = $('audioFolderStatus');
@@ -2569,7 +2598,13 @@
   // n'utilise QUE la discussion standard sélectionnée (sa base déposée +
   // son propre historique) — jamais le glossaire ni la base Daijour, pour
   // ne plus faire remonter de noms/sujets Daijour hors contexte.
-  function fullAiContext() {
+  // ragQueryText (optionnel) : texte à utiliser comme requête pour la
+  // recherche sémantique RAG (ex. la question/le "trigger" détecté, ou la
+  // fin de la transcription en cours) — voir ragRetrieveContext() plus bas.
+  // Fonction rendue async UNIQUEMENT pour ça ; sans ragQueryText (ou sans
+  // index RAG actif), elle se comporte exactement comme avant, de façon
+  // synchrone en pratique (aucun "await" n'est réellement en attente).
+  async function fullAiContext(ragQueryText) {
     const parts = [];
     if (meetingType === 'daijour' && topicInput.value.trim()) {
       const { text: subjectCtx, broadened } = getDaijourSubjectContext(topicInput.value.trim(), selectedDaijourSubjects);
@@ -2603,7 +2638,17 @@
     if (meetingType === 'daijour') {
       if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + capText(glossaryToText(glossary), CTX_PART_BUDGET));
       if (customKb.trim()) parts.push('Base de connaissance :\n' + capText(customKb.trim(), CTX_PART_BUDGET));
-      if (driveKbText.trim()) parts.push('Base de connaissance (Drive) :\n' + capText(driveKbText.trim(), CTX_PART_BUDGET));
+      // RAG : si un index sémantique existe, on ne garde que les passages
+      // les plus pertinents pour ragQueryText (toute la base Drive, sans
+      // coupe) ; sinon (pas d'index, pas de requête, ou échec de la
+      // recherche) on retombe sur driveKbText, la base tronquée à 4000
+      // caractères calculée dans performDriveSync() — jamais rien de cassé.
+      const ragCtx = ragIndex.length ? await ragRetrieveContext(ragQueryText) : '';
+      if (ragCtx) {
+        parts.push('Base de connaissance (Drive — passages les plus pertinents trouvés) :\n' + capText(ragCtx, CTX_PART_BUDGET));
+      } else if (driveKbText.trim()) {
+        parts.push('Base de connaissance (Drive) :\n' + capText(driveKbText.trim(), CTX_PART_BUDGET));
+      }
     }
     return parts.join('\n\n');
   }
@@ -3013,8 +3058,24 @@
       driveGlossary.forEach((g) => { if (!known.has(g.term.toLowerCase())) { glossary.push(g); known.add(g.term.toLowerCase()); } });
       saveGlossary();
       renderGlossary();
+      // driveKbText reste la base "tronquée à 4000 caractères" historique :
+      // on la garde telle quelle (sert encore aux badges "sources" sous les
+      // réponses, via sourceKbText()/relevantSectionTitles, et de filet de
+      // sécurité si l'indexation RAG ci-dessous échoue ou n'est pas activée).
       driveKbText = kbParts.join('\n\n');
       saveConfig();
+      // Indexation RAG (en tâche de fond, sans bloquer la synchro) : si une
+      // clé Gemini est configurée, on ré-indexe TOUTE la base (base + fresh,
+      // sans la coupe à 4000 caractères) pour que les réponses du souffleur
+      // puissent puiser dans l'ensemble — via buildRagIndex()/ragRetrieveContext()
+      // plus bas, branchés dans fullAiContext().
+      const ragGeminiKey = geminiKeyEl.value.trim();
+      if (ragGeminiKey) {
+        buildRagIndex(fresh.concat(base), ragGeminiKey).catch((e) => {
+          console.warn('Indexation RAG échouée, on garde la base tronquée en secours :', e);
+          updateRagStatus('Erreur d\'indexation : ' + e.message + ' (la base tronquée à 4000 caractères reste utilisée en attendant).');
+        });
+      }
       driveSyncStatusEl.textContent = 'Synchronisé le ' + new Date().toLocaleString('fr-FR') +
         ' — ' + base.length + ' fichier(s) de base, ' + fresh.length + ' nouveau(x)' +
         (skipped ? ' (' + skipped + ' fichier(s) ignoré(s), base de connaissance déjà pleine)' : '') +
@@ -3025,6 +3086,368 @@
     driveSyncBtn.disabled = false;
   }
   driveSyncBtn.addEventListener('click', performDriveSync);
+
+  // ---------------- RAG : index sémantique de la base Drive ----------------
+  // Remplace la troncature brute à 4000 caractères (driveKbText ci-dessus)
+  // par une vraie recherche par similarité : chaque fichier Drive est
+  // découpé en sections ("## Titre", même règle que SECTION_SPLIT_RE),
+  // chaque section est transformée en vecteur (embedding Gemini) une seule
+  // fois, mis en cache, et à chaque question on ne renvoie à l'IA que les
+  // quelques passages les plus proches sémantiquement — au lieu d'empiler
+  // tout dans le prompt et de couper ce qui dépasse.
+  //
+  // Fallback : si aucune clé Gemini n'est configurée, ou si l'indexation/la
+  // recherche échoue pour une raison quelconque, driveKbText (tronqué,
+  // calculé juste au-dessus) reste utilisé tel quel — rien n'est cassé.
+  const RAG_EMBED_MODEL = 'gemini-embedding-001';
+  const RAG_EMBED_DIM = 768;
+  const RAG_TOP_K = 5;
+  const RAG_MIN_SCORE = 0.3;
+  const RAG_BATCH_SIZE = 20; // morceaux par appel batchEmbedContents
+
+  // Index RAG en mémoire : [{source, modified, title, text, vector}].
+  let ragIndex = [];
+  let ragIndexBuiltAt = null;
+
+  function updateRagStatus(extra) {
+    if (!ragStatusEl) return;
+    if (extra) { ragStatusEl.textContent = extra; return; }
+    if (!geminiKeyEl.value.trim()) {
+      ragStatusEl.textContent = 'Non activé — ajoute une clé Gemini ci-dessus pour indexer toute la base Drive.';
+    } else if (!ragIndex.length) {
+      ragStatusEl.textContent = 'Clé Gemini présente, indexation pas encore faite — synchronise avec Drive pour lancer la première indexation.';
+    } else {
+      ragStatusEl.textContent = ragIndex.length + ' passage(s) indexé(s)' +
+        (ragIndexBuiltAt ? ' — dernière indexation le ' + new Date(ragIndexBuiltAt).toLocaleString('fr-FR') : '') + '.';
+    }
+  }
+
+  // Découpe un fichier Drive en morceaux indexables : un morceau par
+  // section "## Titre" (même règle que pour les "sources" affichées sous
+  // les réponses), avec le chemin du fichier et sa date de modif gardés
+  // pour pouvoir citer la provenance plus tard.
+  function chunkDriveFileForRag(file) {
+    const text = (file.text || '').trim();
+    if (!text) return [];
+    const sections = text.split(SECTION_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
+    const list = sections.length ? sections : [text];
+    return list.map((sec, i) => ({
+      source: file.path || '',
+      modified: file.modified || '',
+      title: cleanSectionTitle(sec.split('\n')[0]) || ((file.path || 'section') + ' #' + (i + 1)),
+      text: sec,
+    }));
+  }
+
+  function cosineSim(a, b) {
+    let dot = 0, na = 0, nb = 0;
+    const len = Math.min(a.length, b.length);
+    for (let i = 0; i < len; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+    if (!na || !nb) return 0;
+    return dot / (Math.sqrt(na) * Math.sqrt(nb));
+  }
+
+  // Un seul texte à embedder (la question/le contexte courant côté requête).
+  async function ragEmbedOne(key, text, taskType) {
+    return withRetry(async () => {
+      const res = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/' + RAG_EMBED_MODEL + ':embedContent?key=' + encodeURIComponent(key),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: { parts: [{ text: text.slice(0, 8000) }] },
+            taskType: taskType,
+            outputDimensionality: RAG_EMBED_DIM,
+          }),
+        }
+      );
+      if (!res.ok) throw new Error('Gemini embed HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+      const data = await res.json();
+      return (data.embedding && data.embedding.values) || null;
+    });
+  }
+
+  // Plusieurs morceaux à embedder, par lots (une requête batchEmbedContents
+  // par lot de RAG_BATCH_SIZE) — pour limiter le nombre d'appels réseau
+  // quand la base Drive contient beaucoup de sections.
+  async function ragEmbedBatch(key, texts, taskType) {
+    const out = [];
+    for (let i = 0; i < texts.length; i += RAG_BATCH_SIZE) {
+      const slice = texts.slice(i, i + RAG_BATCH_SIZE);
+      const result = await withRetry(async () => {
+        const res = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models/' + RAG_EMBED_MODEL + ':batchEmbedContents?key=' + encodeURIComponent(key),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              requests: slice.map((t) => ({
+                model: 'models/' + RAG_EMBED_MODEL,
+                content: { parts: [{ text: t.slice(0, 8000) }] },
+                taskType: taskType,
+                outputDimensionality: RAG_EMBED_DIM,
+              })),
+            }),
+          }
+        );
+        if (!res.ok) throw new Error('Gemini embed HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+        const data = await res.json();
+        return data.embeddings || [];
+      });
+      result.forEach((e) => out.push((e && e.values) || null));
+    }
+    return out;
+  }
+
+  // Cache IndexedDB de l'index RAG (clé→valeur simple) : sert uniquement de
+  // cache rapide entre deux rechargements de page, jamais de source de
+  // vérité (la source de vérité reste Drive, ré-indexé à chaque synchro).
+  const RAG_CACHE_DB = 'souffleur_rag_cache', RAG_CACHE_STORE = 'index', RAG_CACHE_KEY = 'current';
+  function ragCacheOpenDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(RAG_CACHE_DB, 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore(RAG_CACHE_STORE); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function ragCacheSave(data) {
+    try {
+      const db = await ragCacheOpenDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(RAG_CACHE_STORE, 'readwrite');
+        tx.objectStore(RAG_CACHE_STORE).put(data, RAG_CACHE_KEY);
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+    } catch (e) { /* cache best-effort, jamais bloquant */ }
+  }
+  async function ragCacheLoad() {
+    try {
+      const db = await ragCacheOpenDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(RAG_CACHE_STORE, 'readonly');
+        const req = tx.objectStore(RAG_CACHE_STORE).get(RAG_CACHE_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (e) { return null; }
+  }
+
+  // Construit/rafraîchit l'index RAG à partir des fichiers Drive (base +
+  // fresh). Ne ré-embedde QUE les morceaux nouveaux ou modifiés depuis la
+  // dernière synchro (comparaison par contenu exact, clé = fichier+titre) :
+  // sans ça, chaque synchro (y compris celle automatique au chargement de
+  // la page) redemanderait un embedding Gemini pour TOUTE la base à chaque
+  // fois — coûteux et lent pour rien, alors que la plupart des fichiers
+  // n'ont pas changé d'une semaine à l'autre.
+  async function buildRagIndex(files, geminiKey) {
+    const chunks = [];
+    files.forEach((f) => { chunkDriveFileForRag(f).forEach((c) => chunks.push(c)); });
+    if (!chunks.length) { ragIndex = []; updateRagStatus(); return; }
+    const prevByKey = new Map();
+    ragIndex.forEach((c) => prevByKey.set(c.source + '|||' + c.title, c));
+    const toEmbed = [];
+    chunks.forEach((c) => {
+      const prev = prevByKey.get(c.source + '|||' + c.title);
+      if (prev && prev.text === c.text && prev.vector) {
+        c.vector = prev.vector;
+      } else {
+        toEmbed.push(c);
+      }
+    });
+    if (toEmbed.length) {
+      const vectors = await ragEmbedBatch(geminiKey, toEmbed.map((c) => c.text), 'RETRIEVAL_DOCUMENT');
+      toEmbed.forEach((c, i) => { c.vector = vectors[i] || null; });
+    }
+    ragIndex = chunks.filter((c) => c.vector);
+    ragIndexBuiltAt = new Date().toISOString();
+    ragCacheSave({ builtAt: ragIndexBuiltAt, chunks: ragIndex });
+    // Si un fichier est connecté (voir plus bas), on y réécrit automatiquement
+    // le nouvel index — aucune action manuelle requise.
+    if (ragFileHandle) ragFsWriteNow();
+    updateRagStatus();
+  }
+
+  // Recherche par similarité : embedde la question/le contexte courant,
+  // puis renvoie les RAG_TOP_K passages les plus proches de l'index (sous
+  // le même format "## titre\ntexte" que l'ancienne base tronquée, pour
+  // s'intégrer sans changement dans fullAiContext()). Chaîne vide si
+  // l'index est vide, si la clé manque, ou en cas d'échec réseau — pour
+  // que l'appelant retombe alors sur driveKbText (fallback).
+  async function ragRetrieveContext(queryText) {
+    if (!ragIndex.length || !queryText || !queryText.trim()) return '';
+    const geminiKey = geminiKeyEl.value.trim();
+    if (!geminiKey) return '';
+    try {
+      const qVec = await ragEmbedOne(geminiKey, queryText.slice(0, 2000), 'RETRIEVAL_QUERY');
+      if (!qVec) return '';
+      const scored = ragIndex
+        .map((c) => ({ c, score: cosineSim(qVec, c.vector) }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, RAG_TOP_K)
+        .filter((s) => s.score > RAG_MIN_SCORE);
+      if (!scored.length) return '';
+      return scored.map((s) => '## ' + s.c.title + (s.c.modified ? ' (modifié le ' + s.c.modified + ')' : '') + '\n' + s.c.text).join('\n\n');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  // Recharge l'index depuis le cache IndexedDB au démarrage, pour que la
+  // recherche sémantique soit utilisable tout de suite (avant même la fin
+  // de la synchro Drive automatique) si une indexation précédente existe.
+  ragCacheLoad().then((cached) => {
+    if (cached && Array.isArray(cached.chunks) && cached.chunks.length) {
+      ragIndex = cached.chunks;
+      ragIndexBuiltAt = cached.builtAt || null;
+    }
+    updateRagStatus();
+  });
+  geminiKeyEl.addEventListener('input', () => updateRagStatus());
+
+  // Synchronisation AUTOMATIQUE de l'index RAG sur un fichier du PC — même
+  // principe que "Sauvegarde sur un fichier" (lfs* plus haut) mais pour
+  // l'index (passages + vecteurs) au lieu de la config : dès qu'un nouvel
+  // index est construit (buildRagIndex), il est automatiquement réécrit
+  // sur le fichier connecté, sans action manuelle. Fichier distinct de
+  // celui de "Sauvegarde" pour ne pas alourdir ce dernier (l'index peut
+  // être nettement plus gros que la config).
+  const RAGFS_DB = 'souffleur_rag_fs_handles', RAGFS_STORE = 'handles', RAGFS_KEY = 'ragIndexFile';
+  let ragFileHandle = null;
+  function ragFsOpenDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(RAGFS_DB, 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore(RAGFS_STORE); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function ragFsSaveHandle(handle) {
+    const db = await ragFsOpenDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(RAGFS_STORE, 'readwrite');
+      tx.objectStore(RAGFS_STORE).put(handle, RAGFS_KEY);
+      tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+    });
+  }
+  async function ragFsLoadHandle() {
+    const db = await ragFsOpenDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(RAGFS_STORE, 'readonly');
+      const req = tx.objectStore(RAGFS_STORE).get(RAGFS_KEY);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function ragFsClearHandle() {
+    const db = await ragFsOpenDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(RAGFS_STORE, 'readwrite');
+      tx.objectStore(RAGFS_STORE).delete(RAGFS_KEY);
+      tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+    });
+  }
+  function ragFsSetUi(state, extra) {
+    if (!ragFsStatusEl) return;
+    ragFsActionsNoneEl.classList.toggle('hidden', state !== 'none');
+    ragFsActionsConnectedEl.classList.toggle('hidden', state !== 'connected' && state !== 'error');
+    ragFsActionsPermissionEl.classList.toggle('hidden', state !== 'needs-permission');
+    const name = ragFileHandle ? ragFileHandle.name : '';
+    if (state === 'none') ragFsStatusEl.textContent = 'Non connecté — l\'index reste seulement en cache local (ce navigateur).';
+    if (state === 'connected') ragFsStatusEl.textContent = '✅ Connecté à "' + name + '" — dernière écriture : ' + (extra || new Date()).toLocaleTimeString('fr-FR');
+    if (state === 'needs-permission') ragFsStatusEl.textContent = '🔒 Fichier "' + name + '" connu mais l\'accès doit être reconfirmé (une fois par session).';
+    if (state === 'error') ragFsStatusEl.textContent = '⚠️ Erreur d\'écriture sur "' + name + '" : ' + (extra || '');
+  }
+  async function ragFsWriteNow() {
+    if (!ragFileHandle) return;
+    try {
+      const perm = await ragFileHandle.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') { ragFsSetUi('needs-permission'); return; }
+      const writable = await ragFileHandle.createWritable();
+      await writable.write(JSON.stringify({ builtAt: ragIndexBuiltAt, chunks: ragIndex }));
+      await writable.close();
+      ragFsSetUi('connected');
+    } catch (e) { ragFsSetUi('error', e.message); }
+  }
+  async function ragFsReadAndApply() {
+    if (!ragFileHandle) return;
+    try {
+      const perm = await ragFileHandle.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') { ragFsSetUi('needs-permission'); return; }
+      const file = await ragFileHandle.getFile();
+      const text = await file.text();
+      if (text && text.trim()) {
+        const data = JSON.parse(text);
+        if (Array.isArray(data.chunks)) {
+          ragIndex = data.chunks;
+          ragIndexBuiltAt = data.builtAt || null;
+          await ragCacheSave({ builtAt: ragIndexBuiltAt, chunks: ragIndex });
+          updateRagStatus();
+        }
+      }
+      ragFsSetUi('connected');
+    } catch (e) { ragFsSetUi('error', e.message); }
+  }
+  async function ragFsConnect(handle) {
+    ragFileHandle = handle;
+    try { await ragFsSaveHandle(handle); } catch (e) {}
+    // Si le fichier choisi contient déjà un index (ex. copié depuis un
+    // autre PC), on le reprend tel quel plutôt que d'écraser avec l'index
+    // courant (souvent vide juste après avoir connecté le fichier).
+    try {
+      const file = await handle.getFile();
+      const text = await file.text();
+      if (text && text.trim()) await ragFsReadAndApply();
+      else await ragFsWriteNow();
+    } catch (e) { ragFsSetUi('error', e.message); }
+  }
+  if (ragFsStatusEl) {
+    if (!window.showSaveFilePicker || !window.showOpenFilePicker) {
+      ragFsActionsNoneEl.innerHTML = '';
+      ragFsStatusEl.textContent = 'Non disponible dans ce navigateur (nécessite Chrome ou Edge).';
+    } else {
+      ragFsCreateBtn.addEventListener('click', async () => {
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: 'souffleur-rag-index.json',
+            types: [{ description: 'Index RAG Souffleur', accept: { 'application/json': ['.json'] } }],
+          });
+          await ragFsConnect(handle);
+        } catch (e) { /* annulé par l'utilisateur */ }
+      });
+      ragFsOpenBtn.addEventListener('click', async () => {
+        try {
+          const [handle] = await window.showOpenFilePicker({
+            types: [{ description: 'Index RAG Souffleur', accept: { 'application/json': ['.json'] } }],
+          });
+          await ragFsConnect(handle);
+        } catch (e) { /* annulé par l'utilisateur */ }
+      });
+      ragFsReloadBtn.addEventListener('click', () => ragFsReadAndApply());
+      ragFsForgetBtn.addEventListener('click', async () => {
+        ragFileHandle = null;
+        try { await ragFsClearHandle(); } catch (e) {}
+        ragFsSetUi('none');
+      });
+      ragFsReconnectBtn.addEventListener('click', async () => {
+        if (!ragFileHandle) return;
+        try {
+          const perm = await ragFileHandle.requestPermission({ mode: 'readwrite' });
+          if (perm === 'granted') await ragFsReadAndApply();
+          else ragFsSetUi('needs-permission');
+        } catch (e) { ragFsSetUi('error', e.message); }
+      });
+    }
+  }
+  async function ragFsInit() {
+    if (!window.showSaveFilePicker) return;
+    try {
+      const handle = await ragFsLoadHandle();
+      if (handle) { ragFileHandle = handle; await ragFsReadAndApply(); }
+    } catch (e) { /* pas de fichier connecté précédemment */ }
+  }
+  ragFsInit();
 
   function renderKeywordChips() {
     keywordChipsEl.innerHTML = '';
@@ -4152,7 +4575,7 @@
       actionsEl.classList.add('hidden');
       card.classList.remove('conf-high', 'conf-low');
       const shortElRef = answerEl.querySelector('.a-short');
-      const context = fullAiContext() + (extraContext ? ('\n\n' + extraContext) : '');
+      const context = (await fullAiContext(trigger)) + (extraContext ? ('\n\n' + extraContext) : '');
       const groqKey = groqKeyEl.value.trim();
       const geminiKey = geminiKeyEl.value.trim();
       const lang = detectReplyLanguage();
@@ -4446,7 +4869,9 @@
   }
   async function updateMeetingPulse(groqKey, geminiKey) {
     const transcript = finalizedLines.map((l) => l.text).join(' ').slice(-6000);
-    const context = fullAiContext();
+    // Pas de "question" unique ici : on utilise la fin de la transcription
+    // (ce qui se dit en ce moment) comme requête pour la recherche RAG.
+    const context = await fullAiContext(transcript.slice(-1500));
     const prompt = buildPulsePrompt(context, transcript, detectReplyLanguage());
     try {
       const answer = await askAI(groqKey, geminiKey, prompt);
