@@ -2550,6 +2550,7 @@
   // ou les notes sont trop longues).
   let driveKbText = ''; // récupéré en mémoire seulement (pas persisté dans localStorage)
   const CTX_PART_BUDGET = 4000; // par morceau
+  const RAG_CTX_BUDGET = 16000; // bloc RAG : déjà une sélection de passages pertinents (pas un texte brut), inutile de le retronquer à 4000
   function capText(text, max) {
     return text.length > max ? text.slice(0, max) + '\n[...tronqué, trop long...]' : text;
   }
@@ -2645,7 +2646,7 @@
       // caractères calculée dans performDriveSync() — jamais rien de cassé.
       const ragCtx = ragIndex.length ? await ragRetrieveContext(ragQueryText) : '';
       if (ragCtx) {
-        parts.push('Base de connaissance (Drive — passages les plus pertinents trouvés) :\n' + capText(ragCtx, CTX_PART_BUDGET));
+        parts.push('Base de connaissance (Drive — passages les plus pertinents trouvés) :\n' + capText(ragCtx, RAG_CTX_BUDGET));
       } else if (driveKbText.trim()) {
         parts.push('Base de connaissance (Drive) :\n' + capText(driveKbText.trim(), CTX_PART_BUDGET));
       }
