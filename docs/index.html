@@ -1184,6 +1184,12 @@
       <h2>Index RAG (recherche sémantique dans la base Drive)</h2>
       <div class="hint">Avec une clé Gemini renseignée ci-dessus, chaque synchronisation Drive indexe maintenant TOUTE la base (fini la coupe à 4000 caractères) : à chaque question, seuls les passages les plus pertinents sont envoyés à l'IA au lieu de tout tasser dans le prompt. Sans clé Gemini, l'ancien comportement (coupe à 4000 caractères) reste utilisé automatiquement, rien ne casse.</div>
       <div class="status" id="ragStatus">Non activé.</div>
+      <div class="hint">Teste une question sans attendre une vraie réunion : vois quels passages de la base seraient retrouvés et à quel point ils sont jugés pertinents.</div>
+      <div class="controls">
+        <input type="text" id="ragTestInput" placeholder="Tape une question à tester…" style="flex:1;min-width:160px;">
+        <button class="secondary small" id="ragTestBtn" type="button">🔍 Tester</button>
+      </div>
+      <div id="ragTestResults"></div>
       <div class="hint">Connecte un fichier sur ton PC pour que l'index (les passages + leurs vecteurs) y soit automatiquement sauvegardé à chaque ré-indexation — un vrai fichier visible, pas seulement caché dans le navigateur. Choisis-le dans un dossier déjà synchronisé par Drive/OneDrive pour le retrouver automatiquement sur un autre PC, sans tout ré-indexer (donc sans repayer les appels Gemini).</div>
       <div class="status" id="ragFsStatus">Non connecté — l'index reste seulement en cache local (ce navigateur).</div>
       <div class="controls" id="ragFsActionsNone">
@@ -1429,6 +1435,9 @@
   const ragFsReloadBtn = $('ragFsReloadBtn');
   const ragFsForgetBtn = $('ragFsForgetBtn');
   const ragFsReconnectBtn = $('ragFsReconnectBtn');
+  const ragTestInput = $('ragTestInput');
+  const ragTestBtn = $('ragTestBtn');
+  const ragTestResultsEl = $('ragTestResults');
   const pickAudioFolderBtn = $('pickAudioFolderBtn');
   const changeAudioFolderBtn = $('changeAudioFolderBtn');
   const audioFolderStatusEl = $('audioFolderStatus');
@@ -3112,10 +3121,12 @@
   // Lot plus petit + morceaux plus courts pour rester large en dessous.
   const RAG_BATCH_SIZE = 5; // morceaux par appel batchEmbedContents
   const RAG_CHUNK_CHAR_CAP = 3000; // caractères envoyés à l'embedding par morceau
+  const RAG_MAX_CHUNK_CHARS = 1500; // au-delà, une section "## " est re-découpée en plusieurs chunks plus précis
 
   // Index RAG en mémoire : [{source, modified, title, text, vector}].
   let ragIndex = [];
   let ragIndexBuiltAt = null;
+  let lastRagSources = []; // titres des derniers passages RAG utilisés pour une réponse (affichage "sources")
   // Morceaux vus à la dernière indexation mais pas encore vectorisés (quota
   // dépassé, etc.) — seront retentés à la prochaine synchro, voir buildRagIndex.
   let ragIndexPending = 0;
@@ -3136,21 +3147,55 @@
     }
   }
 
+  // Une section peut être très volumineuse (ex. un rapport d'audit entier
+  // sous un seul titre "## "). Pour que la recherche sémantique retrouve la
+  // bonne info précisément (et pas tout le rapport noyé autour), on
+  // re-découpe au-delà de RAG_MAX_CHUNK_CHARS, en coupant sur des sauts de
+  // paragraphe quand c'est possible plutôt qu'en plein milieu d'une phrase.
+  function splitLargeChunk(sec, maxChars) {
+    if (sec.length <= maxChars) return [sec];
+    const paras = sec.split(/\n\s*\n/).filter((p) => p.trim());
+    const parts = [];
+    let current = '';
+    paras.forEach((p) => {
+      if (current && (current.length + p.length + 2) > maxChars) {
+        parts.push(current);
+        current = p;
+      } else {
+        current = current ? (current + '\n\n' + p) : p;
+      }
+      while (current.length > maxChars * 1.5) {
+        parts.push(current.slice(0, maxChars));
+        current = current.slice(maxChars);
+      }
+    });
+    if (current) parts.push(current);
+    return parts.length ? parts : [sec];
+  }
+
   // Découpe un fichier Drive en morceaux indexables : un morceau par
   // section "## Titre" (même règle que pour les "sources" affichées sous
-  // les réponses), avec le chemin du fichier et sa date de modif gardés
-  // pour pouvoir citer la provenance plus tard.
+  // les réponses), re-découpé si trop volumineux, avec le chemin du
+  // fichier et sa date de modif gardés pour pouvoir citer la provenance.
   function chunkDriveFileForRag(file) {
     const text = (file.text || '').trim();
     if (!text) return [];
     const sections = text.split(SECTION_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
     const list = sections.length ? sections : [text];
-    return list.map((sec, i) => ({
-      source: file.path || '',
-      modified: file.modified || '',
-      title: cleanSectionTitle(sec.split('\n')[0]) || ((file.path || 'section') + ' #' + (i + 1)),
-      text: sec,
-    }));
+    const chunks = [];
+    list.forEach((sec, i) => {
+      const baseTitle = cleanSectionTitle(sec.split('\n')[0]) || ((file.path || 'section') + ' #' + (i + 1));
+      const subParts = splitLargeChunk(sec, RAG_MAX_CHUNK_CHARS);
+      subParts.forEach((part, j) => {
+        chunks.push({
+          source: file.path || '',
+          modified: file.modified || '',
+          title: subParts.length > 1 ? (baseTitle + ' (partie ' + (j + 1) + '/' + subParts.length + ')') : baseTitle,
+          text: part,
+        });
+      });
+    });
+    return chunks;
   }
 
   function cosineSim(a, b) {
@@ -3308,6 +3353,7 @@
   // l'index est vide, si la clé manque, ou en cas d'échec réseau — pour
   // que l'appelant retombe alors sur driveKbText (fallback).
   async function ragRetrieveContext(queryText) {
+    lastRagSources = [];
     if (!ragIndex.length || !queryText || !queryText.trim()) return '';
     const geminiKey = geminiKeyEl.value.trim();
     if (!geminiKey) return '';
@@ -3320,9 +3366,32 @@
         .slice(0, RAG_TOP_K)
         .filter((s) => s.score > RAG_MIN_SCORE);
       if (!scored.length) return '';
+      lastRagSources = scored.map((s) => s.c.title);
       return scored.map((s) => '## ' + s.c.title + (s.c.modified ? ' (modifié le ' + s.c.modified + ')' : '') + '\n' + s.c.text).join('\n\n');
     } catch (e) {
       return '';
+    }
+  }
+
+  // Testeur manuel (panneau RAG) : même recherche que ragRetrieveContext,
+  // mais pour affichage — garde tous les scores (même sous le seuil) pour
+  // comprendre pourquoi un passage n'est pas retrouvé, sans attendre une
+  // vraie réunion.
+  async function ragTestQuery(queryText) {
+    if (!ragIndex.length) return { error: 'Index RAG vide — synchronise d\'abord avec Drive.' };
+    const geminiKey = geminiKeyEl.value.trim();
+    if (!geminiKey) return { error: 'Renseigne une clé Gemini ci-dessus.' };
+    if (!queryText || !queryText.trim()) return { error: 'Tape une question à tester.' };
+    try {
+      const qVec = await ragEmbedOne(geminiKey, queryText.slice(0, 2000), 'RETRIEVAL_QUERY');
+      if (!qVec) return { error: 'Échec de la vectorisation de la question.' };
+      const scored = ragIndex
+        .map((c) => ({ title: c.title, source: c.source, score: cosineSim(qVec, c.vector) }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 8);
+      return { results: scored };
+    } catch (e) {
+      return { error: e.message };
     }
   }
 
@@ -3337,6 +3406,34 @@
     updateRagStatus();
   });
   geminiKeyEl.addEventListener('input', () => updateRagStatus());
+
+  if (ragTestBtn) {
+    async function runRagTest() {
+      const q = (ragTestInput.value || '').trim();
+      ragTestBtn.disabled = true;
+      ragTestResultsEl.innerHTML = '<span class="spinner"></span>';
+      const { error, results } = await ragTestQuery(q);
+      ragTestBtn.disabled = false;
+      if (error) {
+        ragTestResultsEl.innerHTML = '<div class="hint">' + escapeHtml(error) + '</div>';
+        return;
+      }
+      if (!results || !results.length) {
+        ragTestResultsEl.innerHTML = '<div class="hint">Aucun passage trouvé.</div>';
+        return;
+      }
+      ragTestResultsEl.innerHTML = results.map((r) => {
+        const pct = Math.round(r.score * 100);
+        const below = r.score <= RAG_MIN_SCORE;
+        return '<div class="status" style="margin-top:6px;">' +
+          (below ? '⚪' : '🟢') + ' <strong>' + pct + '%</strong> — ' + escapeHtml(r.title) +
+          (below ? ' <span class="hint">(sous le seuil, pas envoyé à l\'IA)</span>' : '') +
+          '</div>';
+      }).join('');
+    }
+    ragTestBtn.addEventListener('click', runRagTest);
+    ragTestInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') runRagTest(); });
+  }
 
   // Synchronisation AUTOMATIQUE de l'index RAG sur un fichier du PC — même
   // principe que "Sauvegarde sur un fichier" (lfs* plus haut) mais pour
@@ -4632,8 +4729,13 @@
         return;
       }
       const uncertain = shortText.length < 20 || UNCERTAIN_RE.test(shortText);
+      // Si le RAG a servi pour cette réponse (réunion Daijour, index non
+      // vide), les vraies sources utilisées sont celles retrouvées par la
+      // recherche sémantique (lastRagSources) — plus fiable que le
+      // recoupement par mots-clés, qui reste le filet de secours sinon.
       const kbText = sourceKbText();
-      const sources = kbText ? relevantSectionTitles(kbText, trigger) : [];
+      const usingRagSources = meetingType === 'daijour' && ragIndex.length && lastRagSources.length;
+      const sources = usingRagSources ? lastRagSources.slice() : (kbText ? relevantSectionTitles(kbText, trigger) : []);
       // Carte colorée selon le niveau de confiance : verte si on a trouvé
       // des sources dans la base ET que la réponse ne se dit pas elle-même
       // incertaine, orange sinon — un repère visuel instantané, avant même
@@ -4725,7 +4827,8 @@
               sourceTextEl.dataset.open = '';
               return;
             }
-            sourceTextEl.textContent = sectionFullText(kbText, title) || 'Source introuvable.';
+            const ragChunk = usingRagSources ? ragIndex.find((c) => c.title === title) : null;
+            sourceTextEl.textContent = (ragChunk ? ragChunk.text : sectionFullText(kbText, title)) || 'Source introuvable.';
             sourceTextEl.classList.remove('hidden');
             sourceTextEl.dataset.open = title;
           });
