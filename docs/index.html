@@ -1963,8 +1963,20 @@
       const discussion = selectedStandardDiscussion;
       Promise.all(files.map((f, i) =>
         uploadTextToDrive(f.name, texts[i], { folder: 'standard', discussion: discussion })
-      )).then(() => {
+      )).then(async () => {
         standardKbStatusEl.textContent += ' (déposé aussi sur Drive)';
+        // Relit tout de suite le dossier Drive (donc réindexe aussi le RAG
+        // de cette discussion) au lieu d'attendre une resélection de la
+        // discussion — sans ça le fichier venait d'être déposé sur Drive
+        // mais restait invisible du RAG jusqu'au prochain clic sur la carte.
+        if (selectedStandardDiscussion === discussion) {
+          try {
+            await readStandardFolderFromDrive(discussion);
+            renderStandardKbStatus();
+          } catch (e) {
+            standardKbStatusEl.textContent += ' — échec de la relecture après dépôt : ' + e.message;
+          }
+        }
       }).catch((e) => {
         standardKbStatusEl.textContent += ' — échec dépôt Drive : ' + e.message;
       });
