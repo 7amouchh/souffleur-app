@@ -3108,6 +3108,9 @@
   // Index RAG en mémoire : [{source, modified, title, text, vector}].
   let ragIndex = [];
   let ragIndexBuiltAt = null;
+  // Morceaux vus à la dernière indexation mais pas encore vectorisés (quota
+  // dépassé, etc.) — seront retentés à la prochaine synchro, voir buildRagIndex.
+  let ragIndexPending = 0;
 
   function updateRagStatus(extra) {
     if (!ragStatusEl) return;
@@ -3118,7 +3121,8 @@
       ragStatusEl.textContent = 'Clé Gemini présente, indexation pas encore faite — synchronise avec Drive pour lancer la première indexation.';
     } else {
       ragStatusEl.textContent = ragIndex.length + ' passage(s) indexé(s)' +
-        (ragIndexBuiltAt ? ' — dernière indexation le ' + new Date(ragIndexBuiltAt).toLocaleString('fr-FR') : '') + '.';
+        (ragIndexBuiltAt ? ' — dernière indexation le ' + new Date(ragIndexBuiltAt).toLocaleString('fr-FR') : '') + '.' +
+        (ragIndexPending ? ' (' + ragIndexPending + ' en attente, quota Gemini atteint — seront indexés à la prochaine synchro)' : '');
     }
   }
 
@@ -3175,27 +3179,44 @@
     const out = [];
     for (let i = 0; i < texts.length; i += RAG_BATCH_SIZE) {
       const slice = texts.slice(i, i + RAG_BATCH_SIZE);
-      const result = await withRetry(async () => {
-        const res = await fetch(
-          'https://generativelanguage.googleapis.com/v1beta/models/' + RAG_EMBED_MODEL + ':batchEmbedContents?key=' + encodeURIComponent(key),
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              requests: slice.map((t) => ({
-                model: 'models/' + RAG_EMBED_MODEL,
-                content: { parts: [{ text: t.slice(0, 8000) }] },
-                taskType: taskType,
-                outputDimensionality: RAG_EMBED_DIM,
-              })),
-            }),
-          }
-        );
-        if (!res.ok) throw new Error('Gemini embed HTTP ' + res.status + ' : ' + (await safeErrText(res)));
-        const data = await res.json();
-        return data.embeddings || [];
-      });
-      result.forEach((e) => out.push((e && e.values) || null));
+      try {
+        // 4 tentatives (au lieu de 3) : le quota gratuit Gemini se renouvelle
+        // par minute, donc une vraie attente (voir le "retry in Xs" renvoyé
+        // par l'API, lu par withRetry) suffit généralement à passer ensuite.
+        const result = await withRetry(async () => {
+          const res = await fetch(
+            'https://generativelanguage.googleapis.com/v1beta/models/' + RAG_EMBED_MODEL + ':batchEmbedContents?key=' + encodeURIComponent(key),
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                requests: slice.map((t) => ({
+                  model: 'models/' + RAG_EMBED_MODEL,
+                  content: { parts: [{ text: t.slice(0, 8000) }] },
+                  taskType: taskType,
+                  outputDimensionality: RAG_EMBED_DIM,
+                })),
+              }),
+            }
+          );
+          if (!res.ok) throw new Error('Gemini embed HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+          const data = await res.json();
+          return data.embeddings || [];
+        }, 4);
+        result.forEach((e) => out.push((e && e.values) || null));
+      } catch (e) {
+        // Un lot qui échoue définitivement (quota toujours dépassé après les
+        // tentatives, etc.) ne doit pas faire perdre le travail déjà fait sur
+        // les lots précédents : on marque ces morceaux comme "pas encore
+        // vectorisés" (null) — ils seront retentés à la prochaine synchro —
+        // et on continue avec la suite au lieu de tout arrêter.
+        console.warn('Lot d\'embeddings RAG ignoré (sera retenté à la prochaine synchro) :', e.message);
+        slice.forEach(() => out.push(null));
+      }
+      // Petite pause entre les lots pour étaler les appels dans le temps et
+      // éviter de dépasser le quota "par minute" du plan gratuit quand la
+      // base contient beaucoup de sections (plusieurs lots d'un coup).
+      if (i + RAG_BATCH_SIZE < texts.length) await sleep(1200);
     }
     return out;
   }
@@ -3261,6 +3282,7 @@
       toEmbed.forEach((c, i) => { c.vector = vectors[i] || null; });
     }
     ragIndex = chunks.filter((c) => c.vector);
+    ragIndexPending = chunks.length - ragIndex.length;
     ragIndexBuiltAt = new Date().toISOString();
     ragCacheSave({ builtAt: ragIndexBuiltAt, chunks: ragIndex });
     // Si un fichier est connecté (voir plus bas), on y réécrit automatiquement
@@ -5181,7 +5203,7 @@
         const msg = e.message || '';
         const transient = /HTTP (503|429)/.test(msg);
         if (!transient || i === attempts - 1) throw e;
-        const hint = msg.match(/try again in ([\d.]+)\s*s/i);
+        const hint = msg.match(/(?:try again|retry) in ([\d.]+)\s*s/i);
         const delayMs = hint ? Math.min(Math.ceil(parseFloat(hint[1]) * 1000) + 300, 20000) : 800 * (i + 1);
         await sleep(delayMs);
       }
