@@ -3156,6 +3156,9 @@
   const RAG_BATCH_SIZE = 5; // morceaux par appel batchEmbedContents
   const RAG_CHUNK_CHAR_CAP = 3000; // caractères envoyés à l'embedding par morceau
   const RAG_MAX_CHUNK_CHARS = 1500; // au-delà, une section "## " est re-découpée en plusieurs chunks plus précis
+  const RAG_CHUNK_OVERLAP_CHARS = 150; // chevauchement entre deux morceaux issus de la même section, pour ne pas perdre une info à cheval sur la coupure
+  const RAG_KEYWORD_WEIGHT = 0.25; // poids du score mots-clés dans le score final (voir keywordScore) — le reste (0.75) reste la similarité sémantique
+  const RAG_STOPWORDS_FR = new Set(['le', 'la', 'les', 'de', 'des', 'du', 'un', 'une', 'et', 'ou', 'a', 'en', 'pour', 'sur', 'dans', 'que', 'qui', 'est', 'ce', 'cette', 'ces', 'il', 'elle', 'ils', 'elles', 'je', 'tu', 'nous', 'vous', 'se', 'sa', 'son', 'ses', 'au', 'aux', 'avec', 'par', 'ne', 'pas', 'plus', 'mais', 'donc', 'or', 'ni', 'car', 'été', 'être', 'avoir', 'quoi', 'comment']);
 
   // Index RAG en mémoire : [{source, modified, title, text, vector}].
   let ragIndex = [];
@@ -3205,7 +3208,16 @@
       }
     });
     if (current) parts.push(current);
-    return parts.length ? parts : [sec];
+    if (!parts.length) return [sec];
+    // Chevauchement : chaque morceau (sauf le premier) reprend aussi la fin
+    // du morceau précédent, pour qu'une info à cheval sur la coupure (une
+    // phrase commencée dans un morceau et terminée dans le suivant) reste
+    // retrouvable quel que soit le morceau que la recherche remonte.
+    return parts.map((part, i) => {
+      if (i === 0) return part;
+      const prevTail = parts[i - 1].slice(-RAG_CHUNK_OVERLAP_CHARS);
+      return prevTail + '\n[...]\n' + part;
+    });
   }
 
   // Découpe un fichier Drive en morceaux indexables : un morceau par
@@ -3244,6 +3256,42 @@
     for (let i = 0; i < len; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
     if (!na || !nb) return 0;
     return dot / (Math.sqrt(na) * Math.sqrt(nb));
+  }
+
+  // Minuscules, accents enlevés, ponctuation remplacée par des espaces —
+  // pour comparer des mots sans se faire piéger par la casse/les accents.
+  function normalizeForKeywordMatch(s) {
+    return (s || '')
+      .toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+  }
+
+  // Score mots-clés (0 à 1) : proportion des mots significatifs de la
+  // question (hors mots vides) qu'on retrouve tels quels dans le morceau.
+  // Complète la similarité sémantique, qui rate parfois un nom propre, une
+  // date ou un chiffre exact si la question ne reformule pas le texte
+  // source à l'identique (voir ragRetrieveContext).
+  function keywordScore(queryText, chunkText) {
+    const qTokens = Array.from(new Set(
+      normalizeForKeywordMatch(queryText).split(/\s+/).filter((t) => t.length > 2 && !RAG_STOPWORDS_FR.has(t))
+    ));
+    if (!qTokens.length) return 0;
+    const chunkNorm = normalizeForKeywordMatch(chunkText);
+    let hits = 0;
+    qTokens.forEach((t) => { if (chunkNorm.indexOf(t) !== -1) hits++; });
+    return hits / qTokens.length;
+  }
+
+  // Top-K adapté à la taille du scope interrogé : une base volumineuse
+  // (Daijour, qui accumule l'historique de nombreuses réunions) a besoin de
+  // plus de passages remontés pour ne pas sous-exploiter tout cet
+  // historique ; une petite base (une seule discussion Standard/Entretien)
+  // est déjà bien couverte par le top-K par défaut.
+  function adaptiveTopK(poolSize) {
+    if (poolSize > 80) return 10;
+    if (poolSize > 30) return 7;
+    return RAG_TOP_K;
   }
 
   // Un seul texte à embedder (la question/le contexte courant côté requête).
@@ -3412,10 +3460,17 @@
     try {
       const qVec = await ragEmbedOne(geminiKey, queryText.slice(0, 2000), 'RETRIEVAL_QUERY');
       if (!qVec) return '';
+      // Score hybride : similarité sémantique (cosinus) + recouvrement de
+      // mots-clés, pour ne pas rater un nom propre/une date/un chiffre
+      // exact que l'embedding seul pourrait sous-noter.
       const scored = pool
-        .map((c) => ({ c, score: cosineSim(qVec, c.vector) }))
+        .map((c) => {
+          const semScore = cosineSim(qVec, c.vector);
+          const kwScore = keywordScore(queryText, c.title + ' ' + c.text);
+          return { c, score: (1 - RAG_KEYWORD_WEIGHT) * semScore + RAG_KEYWORD_WEIGHT * kwScore };
+        })
         .sort((a, b) => b.score - a.score)
-        .slice(0, RAG_TOP_K)
+        .slice(0, adaptiveTopK(pool.length))
         .filter((s) => s.score > RAG_MIN_SCORE);
       if (!scored.length) return '';
       lastRagSources = scored.map((s) => s.c.title);
