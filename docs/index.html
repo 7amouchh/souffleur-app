@@ -2,6 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Souffleur Web</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" />
@@ -103,6 +104,19 @@
   .sidebar {
     width: 230px; flex: none; background: var(--sidebar-bg); border-right: 1px solid var(--border);
     padding: 20px 14px; display: flex; flex-direction: column; gap: 3px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  }
+  /* Mobile : la barre latérale passe au-dessus du contenu, en bandeau
+     horizontal scrollable, plutôt que de rester figée à 230px de large
+     (qui écrasait tout le reste de l'écran sur téléphone). */
+  @media (max-width: 720px) {
+    .app-shell { flex-direction: column; }
+    .sidebar {
+      width: auto; height: auto; position: static; flex-direction: row;
+      overflow-x: auto; overflow-y: visible; gap: 6px; padding: 10px 12px;
+    }
+    .sidebar-logo, .sidebar-footer, .sidebar-subnav { display: none; }
+    .sidebar .sidebar-link { width: auto; white-space: nowrap; padding: 8px 10px; }
+    .wrap { padding: 16px 14px 60px; }
   }
   .sidebar-logo { display: flex; align-items: center; gap: 10px; padding: 6px 10px 20px; font-weight: 800; font-size: 16px; }
   .sidebar-logo .logo-badge {
@@ -374,6 +388,9 @@
   .dash-ambiance { font-size: 12px; color: var(--muted); font-weight: 500; text-transform: none; letter-spacing: 0; display: flex; align-items: center; gap: 5px; }
   .dash-ambiance .emoji { font-size: 16px; }
   .dash-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+  @media (max-width: 720px) {
+    .dash-metrics { grid-template-columns: repeat(2, 1fr); }
+  }
   .dash-metric { background: var(--item-bg); border-radius: var(--radius-control); padding: 8px; text-align: center; }
   .dash-metric-num { font-size: 18px; font-weight: 700; display: inline-block; }
   .dash-metric-num.pulse { animation: dash-pulse-num .55s ease; }
@@ -1169,6 +1186,13 @@
       <div class="controls hidden" id="lfsActionsPermission">
         <button class="small" id="lfsReconnectBtn" type="button">🔓 Reconnecter (1 clic)</button>
       </div>
+      <h2 style="margin-top:20px;">⬇️⬆️ Export / import ponctuel</h2>
+      <div class="hint">Le bouton "Tout exporter" (en bas de la barre latérale) télécharge un fichier JSON avec tes discussions, ton historique, ton glossaire et ta mémoire des intervenants — jamais tes clés API, pour ta sécurité. Importe-le ici pour le restaurer sur ce PC ou un autre. L'import remplace les données actuelles par celles du fichier.</div>
+      <div class="controls">
+        <button class="secondary small" id="importAllBtn" type="button">⬆️ Importer une sauvegarde</button>
+        <input type="file" id="importAllFile" accept="application/json" class="hidden" />
+      </div>
+      <div class="status" id="exportImportStatus"></div>
     </div>
 
     <div class="panel settings-cat-panel hidden" data-settings-cat="live">
@@ -7275,18 +7299,33 @@
   }
 
   // ---------------- Export complet (config sans clés + glossaire + discussions + historique) ----------------
+  // Version 2 du format (souffleurExportVersion: 2) : ajoute les discussions
+  // Daijour, les mots-clés déclencheurs et la mémoire des intervenants, qui
+  // manquaient jusqu'ici — une sauvegarde "Tout exporter" ne couvrait pas
+  // vraiment "tout". Toujours aucune clé API ni audio dans le fichier.
+  const importAllBtn = $('importAllBtn');
+  const importAllFile = $('importAllFile');
+  const exportImportStatusEl = $('exportImportStatus');
+  function buildExportBundle() {
+    return {
+      souffleurExportVersion: 2,
+      exportedAt: new Date().toISOString(),
+      note: 'Les clés API ne sont jamais incluses dans cet export, pour ta sécurité. L\'audio des réunions (gardé séparément dans le navigateur) n\'est pas inclus non plus.',
+      myName: myNameInput.value,
+      glossary,
+      standardDiscussions,
+      standardKb,
+      discussionNotes,
+      history: loadHistory(),
+      daijourDiscussions: JSON.parse(localStorage.getItem('souffleur_web_daijour_discussions') || 'null'),
+      triggerKeywords: JSON.parse(localStorage.getItem('souffleur_web_keywords') || 'null'),
+      speakerMemory: JSON.parse(localStorage.getItem('souffleur_web_speaker_memory') || 'null'),
+      kb: JSON.parse(localStorage.getItem('souffleur_web_kb') || 'null'),
+    };
+  }
   if (exportAllBtn) {
     exportAllBtn.addEventListener('click', () => {
-      const bundle = {
-        exportedAt: new Date().toISOString(),
-        note: 'Les clés API ne sont jamais incluses dans cet export, pour ta sécurité. L\'audio des réunions (gardé séparément dans le navigateur) n\'est pas inclus non plus.',
-        myName: myNameInput.value,
-        glossary,
-        standardDiscussions,
-        standardKb,
-        discussionNotes,
-        history: loadHistory(),
-      };
+      const bundle = buildExportBundle();
       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -7296,6 +7335,47 @@
       URL.revokeObjectURL(url);
     });
   }
+  // ---------------- Import (restaure un export fait par ce même bouton) ----------------
+  async function importAllFromFile(file) {
+    try {
+      const text = await file.text();
+      const bundle = JSON.parse(text);
+      if (!bundle || typeof bundle !== 'object') throw new Error('Fichier invalide (format inattendu).');
+      if (!confirm('Importer cette sauvegarde va REMPLACER les discussions, l\'historique, le glossaire et la mémoire actuels sur cet appareil (les clés API ne sont pas touchées). Continuer ?')) {
+        return;
+      }
+      let restoredCount = 0;
+      if (typeof bundle.myName === 'string') { myNameInput.value = bundle.myName; restoredCount++; }
+      if (Array.isArray(bundle.glossary)) { glossary = bundle.glossary; saveGlossary(); restoredCount++; }
+      if (bundle.standardDiscussions && typeof bundle.standardDiscussions === 'object') {
+        standardDiscussions = bundle.standardDiscussions; saveStandardDiscussions(); restoredCount++;
+      }
+      if (bundle.standardKb && typeof bundle.standardKb === 'object') {
+        standardKb = bundle.standardKb; saveStandardKb(); restoredCount++;
+      }
+      if (bundle.discussionNotes && typeof bundle.discussionNotes === 'object') {
+        discussionNotes = bundle.discussionNotes; saveDiscussionNotes(); restoredCount++;
+      }
+      if (Array.isArray(bundle.history)) { saveHistoryList(bundle.history); restoredCount++; }
+      if (bundle.daijourDiscussions) { localStorage.setItem('souffleur_web_daijour_discussions', JSON.stringify(bundle.daijourDiscussions)); restoredCount++; }
+      if (bundle.triggerKeywords) { localStorage.setItem('souffleur_web_keywords', JSON.stringify(bundle.triggerKeywords)); restoredCount++; }
+      if (bundle.speakerMemory) { localStorage.setItem('souffleur_web_speaker_memory', JSON.stringify(bundle.speakerMemory)); restoredCount++; }
+      if (bundle.kb) { localStorage.setItem('souffleur_web_kb', JSON.stringify(bundle.kb)); restoredCount++; }
+      if (!restoredCount) throw new Error('Aucune donnée reconnue dans ce fichier.');
+      exportImportStatusEl.textContent = '✅ Sauvegarde restaurée. Rechargement...';
+      exportImportStatusEl.className = 'status ok';
+      setTimeout(() => location.reload(), 1200);
+    } catch (e) {
+      exportImportStatusEl.textContent = '⚠️ Échec de l\'import : ' + e.message;
+      exportImportStatusEl.className = 'status err';
+    }
+  }
+  if (importAllBtn) importAllBtn.addEventListener('click', () => importAllFile.click());
+  if (importAllFile) importAllFile.addEventListener('change', () => {
+    const file = importAllFile.files && importAllFile.files[0];
+    importAllFile.value = '';
+    if (file) importAllFromFile(file);
+  });
 
   // ---------------- Catégories de la page Réglages (onglets verticaux) ----------------
   const settingsCatBtns = document.querySelectorAll('.settings-cat-btn');
