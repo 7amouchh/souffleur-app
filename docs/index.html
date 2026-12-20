@@ -3279,19 +3279,26 @@
       .replace(/[^\p{L}\p{N}\s]/gu, ' ');
   }
 
-  // Score mots-clés (0 à 1) : proportion des mots significatifs de la
-  // question (hors mots vides) qu'on retrouve tels quels dans le morceau.
-  // Complète la similarité sémantique, qui rate parfois un nom propre, une
-  // date ou un chiffre exact si la question ne reformule pas le texte
-  // source à l'identique (voir ragRetrieveContext).
-  function keywordScore(queryText, chunkText) {
-    const qTokens = Array.from(new Set(
+  // Tokenise la question UNE SEULE FOIS par recherche (voir
+  // ragRetrieveContext) : qTokens est le même pour tous les passages d'un
+  // scope, inutile de le recalculer à chaque passage comme le faisait
+  // l'ancienne keywordScore(queryText, chunkText).
+  function tokenizeQueryForKeywordMatch(queryText) {
+    return Array.from(new Set(
       normalizeForKeywordMatch(queryText).split(/\s+/).filter((t) => t.length > 2 && !RAG_STOPWORDS_FR.has(t))
     ));
-    if (!qTokens.length) return 0;
-    const chunkNorm = normalizeForKeywordMatch(chunkText);
+  }
+
+  // Score mots-clés (0 à 1) : proportion de qTokens (déjà tokenisés, voir
+  // tokenizeQueryForKeywordMatch) qu'on retrouve tels quels dans
+  // chunkSearchText (déjà normalisé à l'indexation, voir buildRagIndex — pas
+  // recalculé ici à chaque recherche). Complète la similarité sémantique,
+  // qui rate parfois un nom propre, une date ou un chiffre exact si la
+  // question ne reformule pas le texte source à l'identique.
+  function keywordScoreFast(qTokens, chunkSearchText) {
+    if (!qTokens.length || !chunkSearchText) return 0;
     let hits = 0;
-    qTokens.forEach((t) => { if (chunkNorm.indexOf(t) !== -1) hits++; });
+    qTokens.forEach((t) => { if (chunkSearchText.indexOf(t) !== -1) hits++; });
     return hits / qTokens.length;
   }
 
@@ -3442,6 +3449,11 @@
       const vectors = await ragEmbedBatch(geminiKey, toEmbed.map((c) => c.text), 'RETRIEVAL_DOCUMENT');
       toEmbed.forEach((c, i) => { c.vector = vectors[i] || null; });
     }
+    // Précalculé UNE SEULE FOIS ici (à l'indexation), plutôt qu'à chaque
+    // recherche dans ragRetrieveContext : la recherche mots-clés n'a alors
+    // plus qu'à lire ce champ, sans renormaliser le texte du passage à
+    // chaque question posée dans l'app.
+    chunks.forEach((c) => { c.searchText = normalizeForKeywordMatch(c.title + ' ' + c.text); });
     const embedded = chunks.filter((c) => c.vector);
     ragIndexPending = chunks.length - embedded.length;
     ragIndex = others.concat(embedded);
@@ -3474,11 +3486,18 @@
       if (!qVec) return '';
       // Score hybride : similarité sémantique (cosinus) + recouvrement de
       // mots-clés, pour ne pas rater un nom propre/une date/un chiffre
-      // exact que l'embedding seul pourrait sous-noter.
+      // exact que l'embedding seul pourrait sous-noter. qTokens est calculé
+      // UNE SEULE FOIS pour toute la recherche (pas par passage) — voir
+      // tokenizeQueryForKeywordMatch.
+      const qTokens = tokenizeQueryForKeywordMatch(queryText);
       const scored = pool
         .map((c) => {
           const semScore = cosineSim(qVec, c.vector);
-          const kwScore = keywordScore(queryText, c.title + ' ' + c.text);
+          // Repli pour un passage venu du cache d'avant ce calcul précalculé
+          // (searchText absent) : on le calcule une fois ici et on le garde
+          // sur l'objet, pour ne pas le refaire à la prochaine recherche.
+          if (c.searchText === undefined) c.searchText = normalizeForKeywordMatch(c.title + ' ' + c.text);
+          const kwScore = keywordScoreFast(qTokens, c.searchText);
           return { c, score: (1 - RAG_KEYWORD_WEIGHT) * semScore + RAG_KEYWORD_WEIGHT * kwScore };
         })
         .sort((a, b) => b.score - a.score)

@@ -1,7 +1,10 @@
 // Vérifie les 3 améliorations RAG du 19/12/2026 (commit cce687f) :
 // chevauchement de chunks, recherche hybride (mots-clés + sémantique),
 // top-K adaptatif — plus l'isolation de scope (Daijour / Standard-Entretien)
-// qui doit continuer à tenir après ces changements.
+// qui doit continuer à tenir après ces changements. Vérifie aussi
+// l'optimisation du 20/12/2026 (searchText précalculé à l'indexation plutôt
+// qu'à chaque recherche), y compris le repli pour un passage venu d'un cache
+// antérieur à cette optimisation (searchText absent).
 
 const injectScript = `
   window.__TEST__ = { done: false };
@@ -38,6 +41,25 @@ const injectScript = `
       const ctxDaijourStillThere = ragIndex.some((c) => c.scope === 'daijour');
       const ctxStdDoesNotLeakDaijour = ctxStdOnly.indexOf('Hutchinson') === -1;
 
+      // --- searchText précalculé à l'indexation (optimisation du 20/12) ---
+      const searchTextPrecomputed = ragIndex
+        .filter((c) => c.scope === 'daijour')
+        .every((c) => typeof c.searchText === 'string' && c.searchText.length > 0);
+
+      // --- repli pour un chunk venu d'un cache antérieur à cette optim
+      // (searchText absent) : ne doit pas planter, et doit rester trouvable
+      // par la recherche hybride (mots-clés calculés à la volée cette
+      // fois-là, puis mémorisés sur l'objet).
+      ragIndex.push({
+        source: 'Test/legacyCache.md', modified: '2026-12-19', title: 'Réunion Legacy',
+        text: 'Point sur le contrat Zorglub, ancien cache sans searchText.',
+        scope: 'daijour', vector: await ragEmbedOne('FAKE_KEY_FOR_TEST', 'Point sur le contrat Zorglub'),
+      });
+      const ctxLegacy = await ragRetrieveContext('Que dit-on sur Zorglub ?', 'daijour');
+      const legacyChunk = ragIndex.find((c) => c.title === 'Réunion Legacy');
+      const legacyFoundAndBackfilled = ctxLegacy.indexOf('Zorglub') !== -1 &&
+        typeof legacyChunk.searchText === 'string' && legacyChunk.searchText.indexOf('zorglub') !== -1;
+
       window.__TEST__ = {
         done: true,
         overlapOk: overlapOk,
@@ -48,6 +70,8 @@ const injectScript = `
         ctxDaijourStillThere: ctxDaijourStillThere,
         ctxStdDoesNotLeakDaijour: ctxStdDoesNotLeakDaijour,
         ctxStdOnlyNonEmpty: !!ctxStdOnly,
+        searchTextPrecomputed: searchTextPrecomputed,
+        legacyFoundAndBackfilled: legacyFoundAndBackfilled,
       };
     } catch (e) {
       window.__TEST__ = { done: true, error: e.message, stack: e.stack };
@@ -71,6 +95,8 @@ function assert(result, pageErrors) {
   checks.push({ ok: result.ctxDaijourStillThere === true, label: 'le scope daijour n\'est pas effacé par l\'indexation d\'un autre scope' });
   checks.push({ ok: result.ctxStdDoesNotLeakDaijour === true, label: 'un scope standard ne voit jamais le contenu daijour' });
   checks.push({ ok: result.ctxStdOnlyNonEmpty === true, label: 'la recherche dans un scope standard renvoie bien du contenu' });
+  checks.push({ ok: result.searchTextPrecomputed === true, label: 'searchText est précalculé à l\'indexation pour chaque chunk' });
+  checks.push({ ok: result.legacyFoundAndBackfilled === true, label: 'un chunk venu d\'un cache sans searchText reste trouvable (repli + rattrapage)' });
   if (pageErrors && pageErrors.length) {
     checks.push({ ok: false, label: 'pas d\'erreur JS sur la page', detail: pageErrors.join('; ') });
   }
