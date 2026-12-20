@@ -4966,7 +4966,12 @@
     return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
       .replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 3);
   }
-  function findSimilarPast(question) {
+  // Repli par mots-clés (indice de Jaccard) : utilisé sans clé Gemini, ou si
+  // l'appel d'embedding échoue — deux questions au même sens mais formulées
+  // différemment ("quelle est ta dispo ?" / "à partir de quand peux-tu
+  // commencer ?") n'ont presque aucun mot commun et ne matchent pas ici ;
+  // c'est justement ce que findSimilarPast (sémantique) corrige ci-dessous.
+  function findSimilarPastKeyword(question) {
     const words = new Set(normalizeQ(question));
     if (words.size === 0 || qaHistory.length === 0) return null;
     let best = null, bestScore = 0;
@@ -4979,6 +4984,72 @@
       if (score > bestScore) { bestScore = score; best = qa; }
     });
     return bestScore >= 0.5 ? best : null;
+  }
+  // Vecteurs de qaHistory, construits une seule fois par session (un seul
+  // appel batch, comme l'index RAG), puis étendus au fil de l'eau par
+  // appendQaHistoryVector — jamais persistés en localStorage avec qaHistory
+  // elle-même : ~200 questions × 768 nombres alourdirait chaque sauvegarde
+  // de plusieurs Mo pour rien, le recalcul en mémoire au premier besoin de
+  // la session suffit largement (coût : un seul appel réseau).
+  let qaHistoryVectorsCache = null;
+  let qaHistoryVectorsBuilding = null;
+  async function getQaHistoryVectors(geminiKey) {
+    if (qaHistoryVectorsCache) return qaHistoryVectorsCache;
+    if (!qaHistoryVectorsBuilding) {
+      qaHistoryVectorsBuilding = (async () => {
+        if (!qaHistory.length) return [];
+        const vectors = await ragEmbedBatch(geminiKey, qaHistory.map((qa) => qa.question), 'RETRIEVAL_DOCUMENT');
+        return qaHistory.map((qa, i) => ({ qa, vector: vectors[i] || null }));
+      })();
+    }
+    try {
+      qaHistoryVectorsCache = await qaHistoryVectorsBuilding;
+      return qaHistoryVectorsCache;
+    } finally {
+      qaHistoryVectorsBuilding = null;
+    }
+  }
+  // Ajoute une seule nouvelle entrée au cache déjà construit, sans tout
+  // ré-embedder (voir pushQaHistory) ; ignoré si le cache n'a pas encore été
+  // construit cette session — il se construira de toute façon avec cette
+  // entrée incluse au premier appel de getQaHistoryVectors.
+  async function appendQaHistoryVector(entry, geminiKey) {
+    if (!qaHistoryVectorsCache) return;
+    try {
+      const vector = await ragEmbedOne(geminiKey, entry.question.slice(0, 2000), 'RETRIEVAL_DOCUMENT');
+      qaHistoryVectorsCache.unshift({ qa: entry, vector: vector || null });
+      if (qaHistoryVectorsCache.length > 200) qaHistoryVectorsCache.length = 200;
+    } catch (e) { /* tant pis, cette question retombera sur le repli par mots-clés */ }
+  }
+  const QA_SEMANTIC_MIN_SCORE = 0.82; // plus strict qu'en RAG : on cherche la MÊME question, pas juste un passage apparenté
+  // Borne la latence ajoutée par l'appel d'embedding (sinon la carte de
+  // suggestion attendrait inutilement longtemps juste pour cette info
+  // annexe) : au-delà du délai, on affiche la carte sans l'indication
+  // "question similaire" plutôt que de faire patienter l'utilisateur.
+  function withTimeout(promise, ms, fallbackValue) {
+    let timeoutId;
+    const timeout = new Promise((resolve) => { timeoutId = setTimeout(() => resolve(fallbackValue), ms); });
+    return Promise.race([promise, timeout]).then((v) => { clearTimeout(timeoutId); return v; });
+  }
+  async function findSimilarPastSemantic(question, geminiKey) {
+    if (!geminiKey || !qaHistory.length) return findSimilarPastKeyword(question);
+    try {
+      const qVec = await ragEmbedOne(geminiKey, question.slice(0, 2000), 'RETRIEVAL_QUERY');
+      if (!qVec) return findSimilarPastKeyword(question);
+      const entries = await getQaHistoryVectors(geminiKey);
+      let best = null, bestScore = 0;
+      entries.forEach(({ qa, vector }) => {
+        if (!vector) return;
+        const score = cosineSim(qVec, vector);
+        if (score > bestScore) { bestScore = score; best = qa; }
+      });
+      return bestScore >= QA_SEMANTIC_MIN_SCORE ? best : null;
+    } catch (e) {
+      return findSimilarPastKeyword(question); // panne réseau/quota : ne jamais bloquer la suggestion pour ça
+    }
+  }
+  async function findSimilarPast(question, geminiKey) {
+    return withTimeout(findSimilarPastSemantic(question, geminiKey), 1200, findSimilarPastKeyword(question));
   }
   // Repère qu'un point resté sans réponse (du pulse en direct) a déjà été
   // évoqué dans une réunion PRÉCÉDENTE de la MÊME discussion/sujet (contrairement
@@ -5036,10 +5107,15 @@
       'car la question posée semble s\'y rapporter — utilise ces éléments s\'ils sont pertinents :\n' +
       capText(text, 2000);
   }
-  function pushQaHistory(question, answer) {
-    qaHistory.unshift({ question, answer, date: new Date().toISOString() });
+  function pushQaHistory(question, answer, geminiKey) {
+    const entry = { question, answer, date: new Date().toISOString() };
+    qaHistory.unshift(entry);
     if (qaHistory.length > 200) qaHistory.length = 200;
     try { localStorage.setItem('souffleur_web_qa_history', JSON.stringify(qaHistory)); } catch (e) {}
+    // Pas attendu par l'appelant (fire-and-forget) : la sauvegarde ci-dessus
+    // est déjà faite, cet embedding supplémentaire ne doit jamais retarder
+    // l'affichage des boutons d'action de la carte de suggestion.
+    if (geminiKey) appendQaHistoryVector(entry, geminiKey);
   }
   const UNCERTAIN_RE = /\bje ne sais pas\b|\bincertain\b|\bpas s[uû]r\b|\bdifficile à dire\b|\bje n'ai pas assez d'information\b/i;
 
@@ -5062,7 +5138,7 @@
       lastSuggestionAt = now;
     }
 
-    const similar = findSimilarPast(trigger);
+    const similar = await findSimilarPast(trigger, geminiKeyEl.value.trim());
     const card = document.createElement('div');
     card.className = 'item card-in';
     card.innerHTML =
@@ -5149,7 +5225,7 @@
         }).catch(() => { frLineEl.remove(); });
       }
       if (meetingType === 'entretien') {
-        const trapTip = detectTrapTip(trigger);
+        const trapTip = await detectTrapTip(trigger, geminiKey);
         if (trapTip) {
           answerEl.insertAdjacentHTML('beforeend', '<div class="hint" style="margin-top:4px;">⚠️ Question piège — ' + escapeHtml(trapTip) + '</div>');
         }
@@ -5225,7 +5301,7 @@
           });
         });
       }
-      pushQaHistory(trigger, shortText);
+      pushQaHistory(trigger, shortText, geminiKey);
       actionsEl.classList.remove('hidden');
     }
 
@@ -5287,18 +5363,54 @@
   // Détection de questions "pièges" classiques en entretien, avec un
   // conseil de formulation statique (pas d'appel IA en plus — juste une
   // table de correspondance) affiché en plus de la réponse générée.
+  // "example" : formulation canonique du piège, utilisée UNIQUEMENT comme
+  // ancre sémantique (voir detectTrapTip ci-dessous) quand la regex ne
+  // matche pas une reformulation différente du recruteur — jamais affichée.
   const TRAP_QUESTIONS = [
-    { re: /plus grand(e)? (d[ée]faut|faiblesse)|biggest weakness/i, tip: 'Reste honnête mais tourne-la vers une amélioration déjà en cours ("je travaillais sur X, j\'ai mis en place Y pour progresser").' },
-    { re: /pourquoi (devrions-nous|devrais-je|on devrait) vous (embaucher|recruter)|why should we hire you/i, tip: 'Relie 2-3 points précis du CV aux besoins de la fiche de poste, évite les généralités.' },
-    { re: /pourquoi (avez-vous|as-tu) quitt[ée]|why did you leave/i, tip: 'Reste factuel et positif sur l\'ancien poste, pas de critique de l\'ex-employeur.' },
-    { re: /o[uù] (vous |te )?voyez-vous dans \d+ ans|where do you see yourself/i, tip: 'Montre une progression cohérente avec CE poste précis, pas un projet totalement différent.' },
-    { re: /pr[ée]tentions? salariale|salaire souhait|expected salary|salary expectations/i, tip: 'Donne une fourchette réaliste, sans te braquer, en laissant la porte ouverte à la négociation.' },
-    { re: /parlez-moi d'un [ée]chec|tell me about a failure|describe a failure/i, tip: 'Choisis un vrai échec mais mets l\'accent sur ce que tu as appris et changé depuis.' },
-    { re: /pourquoi (ce trou|ce gap|cette p[ée]riode) (dans votre|dans ton) (cv|parcours)|gap in your (cv|resume)/i, tip: 'Explique brièvement et factuellement, puis enchaîne vite sur ce que ça t\'a apporté.' },
+    { re: /plus grand(e)? (d[ée]faut|faiblesse)|biggest weakness/i, tip: 'Reste honnête mais tourne-la vers une amélioration déjà en cours ("je travaillais sur X, j\'ai mis en place Y pour progresser").', example: 'Quel est votre plus grand défaut ?' },
+    { re: /pourquoi (devrions-nous|devrais-je|on devrait) vous (embaucher|recruter)|why should we hire you/i, tip: 'Relie 2-3 points précis du CV aux besoins de la fiche de poste, évite les généralités.', example: 'Pourquoi devrions-nous vous embaucher plutôt qu\'un autre candidat ?' },
+    { re: /pourquoi (avez-vous|as-tu) quitt[ée]|why did you leave/i, tip: 'Reste factuel et positif sur l\'ancien poste, pas de critique de l\'ex-employeur.', example: 'Pourquoi avez-vous quitté votre précédent poste ?' },
+    { re: /o[uù] (vous |te )?voyez-vous dans \d+ ans|where do you see yourself/i, tip: 'Montre une progression cohérente avec CE poste précis, pas un projet totalement différent.', example: 'Où vous voyez-vous dans cinq ans ?' },
+    { re: /pr[ée]tentions? salariale|salaire souhait|expected salary|salary expectations/i, tip: 'Donne une fourchette réaliste, sans te braquer, en laissant la porte ouverte à la négociation.', example: 'Quelles sont vos prétentions salariales ?' },
+    { re: /parlez-moi d'un [ée]chec|tell me about a failure|describe a failure/i, tip: 'Choisis un vrai échec mais mets l\'accent sur ce que tu as appris et changé depuis.', example: 'Parlez-moi d\'un échec que vous avez vécu professionnellement.' },
+    { re: /pourquoi (ce trou|ce gap|cette p[ée]riode) (dans votre|dans ton) (cv|parcours)|gap in your (cv|resume)/i, tip: 'Explique brièvement et factuellement, puis enchaîne vite sur ce que ça t\'a apporté.', example: 'Pourquoi y a-t-il un trou dans votre CV ?' },
   ];
-  function detectTrapTip(text) {
-    const hit = TRAP_QUESTIONS.find((t) => t.re.test(text));
-    return hit ? hit.tip : null;
+  // Vecteurs des 7 exemples canoniques, calculés une seule fois par session
+  // (un seul appel batch, comme pour l'index RAG) — pas persistés en
+  // localStorage, juste gardés en mémoire pour la durée de l'onglet.
+  let trapVectorsPromise = null;
+  function getTrapVectors(geminiKey) {
+    if (!trapVectorsPromise) {
+      trapVectorsPromise = ragEmbedBatch(geminiKey, TRAP_QUESTIONS.map((t) => t.example), 'RETRIEVAL_DOCUMENT')
+        .then((vectors) => TRAP_QUESTIONS.map((t, i) => ({ tip: t.tip, vector: vectors[i] || null })))
+        .catch((e) => { trapVectorsPromise = null; throw e; }); // échec : laisser une prochaine tentative réessayer plutôt que rester bloqué sur une promesse cassée
+    }
+    return trapVectorsPromise;
+  }
+  const TRAP_SEMANTIC_MIN_SCORE = 0.78;
+  // Repli en cascade : 1) regex exacte (gratuite, instantanée, marche sans
+  // clé) ; 2) sinon, avec une clé Gemini, similarité sémantique contre les 7
+  // exemples canoniques (même mécanisme que le RAG) pour attraper une
+  // reformulation du recruteur qu'aucune regex ne couvre ; 3) sinon, aucun
+  // piège détecté — jamais d'erreur bloquante pour l'utilisateur.
+  async function detectTrapTip(text, geminiKey) {
+    const regexHit = TRAP_QUESTIONS.find((t) => t.re.test(text));
+    if (regexHit) return regexHit.tip; // match exact : pas besoin d'appeler l'API pour ça
+    if (!geminiKey) return null;
+    try {
+      const qVec = await ragEmbedOne(geminiKey, text.slice(0, 2000), 'RETRIEVAL_QUERY');
+      if (!qVec) return null;
+      const vectors = await getTrapVectors(geminiKey);
+      let best = null, bestScore = 0;
+      vectors.forEach(({ tip, vector }) => {
+        if (!vector) return;
+        const score = cosineSim(qVec, vector);
+        if (score > bestScore) { bestScore = score; best = tip; }
+      });
+      return bestScore >= TRAP_SEMANTIC_MIN_SCORE ? best : null;
+    } catch (e) {
+      return null; // panne réseau/quota : pas de piège détecté plutôt que de bloquer l'affichage de la réponse
+    }
   }
 
   // Prompt pour la réponse COURTE, streamée en direct par le modèle le plus
