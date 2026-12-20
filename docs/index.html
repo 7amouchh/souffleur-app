@@ -454,6 +454,7 @@
   .badge.ok { background: var(--badge-ok-bg); color: var(--ok); }
   .badge.warn { background: var(--badge-warn-bg); color: var(--warn); }
   .badge.addressed { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
+  .shortcut-key { display: inline-block; padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: var(--text); font-size: 11px; font-family: inherit; }
   .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--souffleur); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; margin-right: 6px; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .souffleur-panel.flash { animation: souffleurFlash 1.4s ease; }
@@ -841,6 +842,17 @@
         <details id="liveHelpDetails" open>
           <summary style="cursor:pointer; color:var(--muted); font-size:12px;">ℹ️ Aide &amp; intervenants</summary>
           <div class="hint" style="margin-top:6px;">Clique sur le nom d'un intervenant (ci-dessous ou dans la transcription) pour le renommer. Coupe le micro quand tu n'es pas celui qui parle si une autre personne autour de toi est captée par erreur. Si Deepgram confond deux personnes différentes sous le même nom (son système), clique "🔀" sur son nom : à partir de maintenant, tout ce qui est dit sous cette étiquette sera attribué à un nouvel intervenant, à renommer comme les autres.</div>
+          <!-- Rappel des raccourcis clavier (ajoutés sans repère visuel à
+               l'écran jusqu'ici) : placé dans ce même bloc "Aide", déjà
+               ouvert par défaut pendant la réunion, plutôt qu'un nouvel
+               encart séparé. -->
+          <div class="hint" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+            <span><kbd class="shortcut-key">Espace</kbd> Pause</span>
+            <span><kbd class="shortcut-key">Q</kbd> Capter une question</span>
+            <span><kbd class="shortcut-key">Maj</kbd>+<kbd class="shortcut-key">Q</kbd> Répondre au dernier passage</span>
+            <span><kbd class="shortcut-key">M</kbd> Micro</span>
+            <span><kbd class="shortcut-key">I</kbd> C'est moi</span>
+          </div>
           <div class="spk-chips" id="speakersLegend"></div>
         </details>
       </div>
@@ -3851,12 +3863,17 @@
     const maxCount = Math.max(...entries.map(([, chunks]) => chunks.length));
     const barW = 36, gap = 18, chartH = 120;
     const w = entries.length * (barW + gap) + gap;
+    // Couleurs alternées par scope (accent / accent-2) : sans ça, toutes les
+    // barres de couleur identique ne se distinguaient que par leur libellé en
+    // dessous — l'oeil ne voit alors pas tout de suite qui est qui.
+    const RAG_BAR_COLORS = ['var(--accent)', 'var(--accent-2)'];
     let bars = '';
     entries.forEach(([scope, chunks], i) => {
       const h = maxCount ? Math.round((chunks.length / maxCount) * (chartH - 20)) : 0;
       const x = gap + i * (barW + gap);
       const y = chartH - h;
-      bars += '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + h + '" rx="3" fill="var(--accent)"></rect>' +
+      const color = RAG_BAR_COLORS[i % RAG_BAR_COLORS.length];
+      bars += '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + h + '" rx="3" fill="' + color + '"></rect>' +
         '<text x="' + (x + barW / 2) + '" y="' + (y - 6) + '" text-anchor="middle" font-size="11" fill="var(--text)">' + chunks.length + '</text>' +
         '<text x="' + (x + barW / 2) + '" y="' + (chartH + 16) + '" text-anchor="middle" font-size="11" fill="var(--muted)">' + escapeHtml(ragScopeLabel(scope)) + '</text>';
     });
@@ -4215,17 +4232,34 @@
     const maxTotal = Math.max(1, Math.max(...totals));
     const barW = 20, gap = 6, chartH = 90;
     const w = dates.length * (barW + gap) + gap;
+    // Barres empilées par fournisseur plutôt qu'un total unique : la donnée
+    // (groq/gemini/fallback par jour) était déjà là mais invisible dans le
+    // graphique — un empilement montre d'un coup d'œil, par exemple, une
+    // journée surtout en "repli" (clé Gemini absente ou quota épuisé).
+    const PROVIDER_COLORS = { gemini: 'var(--accent)', groq: 'var(--accent-2)', fallback: 'var(--muted)' };
     let bars = '';
     dates.forEach((d, i) => {
-      const h = Math.round((totals[i] / maxTotal) * (chartH - 16));
+      const e = hist[d] || {};
       const x = gap + i * (barW + gap);
-      const y = chartH - h;
+      let yCursor = chartH;
+      ['fallback', 'groq', 'gemini'].forEach((provider) => {
+        const count = e[provider] || 0;
+        if (!count) return;
+        const h = Math.round((count / maxTotal) * (chartH - 16));
+        const y = yCursor - h;
+        bars += '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + Math.max(h, 1) + '" fill="' + PROVIDER_COLORS[provider] + '"></rect>';
+        yCursor = y;
+      });
       const dLabel = d.slice(8, 10) + '/' + d.slice(5, 7);
-      bars += '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + Math.max(h, 1) + '" rx="2" fill="var(--accent)"></rect>' +
-        (totals[i] ? '<text x="' + (x + barW / 2) + '" y="' + (y - 4) + '" text-anchor="middle" font-size="9" fill="var(--text)">' + totals[i] + '</text>' : '') +
+      bars += (totals[i] ? '<text x="' + (x + barW / 2) + '" y="' + (yCursor - 4) + '" text-anchor="middle" font-size="9" fill="var(--text)">' + totals[i] + '</text>' : '') +
         '<text x="' + (x + barW / 2) + '" y="' + (chartH + 12) + '" text-anchor="middle" font-size="9" fill="var(--muted)">' + dLabel + '</text>';
     });
-    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + (chartH + 24) + '" width="100%" style="max-width:520px;height:auto;">' + bars + '</svg>';
+    const legend = '<div style="display:flex;gap:12px;margin-top:4px;font-size:11px;color:var(--muted);">' +
+      '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--accent);margin-right:4px;"></span>Gemini</span>' +
+      '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--accent-2);margin-right:4px;"></span>Groq</span>' +
+      '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--muted);margin-right:4px;"></span>Repli</span>' +
+      '</div>';
+    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + (chartH + 24) + '" width="100%" style="max-width:520px;height:auto;">' + bars + '</svg>' + legend;
   }
   // "Points abordés" / "Questions à poser" : résumé régénéré périodiquement
   // (pas à chaque phrase, pour ne pas multiplier les appels IA) pendant la
@@ -5227,7 +5261,13 @@
       if (meetingType === 'entretien') {
         const trapTip = await detectTrapTip(trigger, geminiKey);
         if (trapTip) {
-          answerEl.insertAdjacentHTML('beforeend', '<div class="hint" style="margin-top:4px;">⚠️ Question piège — ' + escapeHtml(trapTip) + '</div>');
+          // Style "badge.warn" (fond + couleur d'alerte déjà utilisés ailleurs
+          // dans l'app) plutôt qu'un simple .hint gris : c'est le signal le
+          // plus critique de l'écran d'entretien, il doit se voir au premier
+          // coup d'œil et pas se fondre avec les autres textes d'aide.
+          answerEl.insertAdjacentHTML('beforeend',
+            '<div style="margin-top:6px;padding:6px 10px;border-radius:8px;background:var(--badge-warn-bg);color:var(--warn);font-size:13px;">' +
+            '<strong>⚠️ Question piège</strong> — ' + escapeHtml(trapTip) + '</div>');
         }
       }
 
