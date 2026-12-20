@@ -17,6 +17,10 @@
     --accent-deep: #5a3fd1;
     --accent-2: #22d3ee;
     --radius-control: 12px;
+    /* Échelle de rayons d'angle à 3 niveaux (remplace les valeurs disparates
+       utilisées jusqu'ici sur les cartes/panneaux : 8,9,10,12,14,16,18px). */
+    --radius-sm: 8px;
+    --radius-lg: 18px;
     --tr-color: #60a5fa;
     --souffleur: #7c5cff;
     --souffleur-bg: #15101f;
@@ -102,12 +106,12 @@
   }
   .sidebar-logo { display: flex; align-items: center; gap: 10px; padding: 6px 10px 20px; font-weight: 800; font-size: 16px; }
   .sidebar-logo .logo-badge {
-    width: 32px; height: 32px; border-radius: 9px; flex: none;
+    width: 32px; height: 32px; border-radius: var(--radius-sm); flex: none;
     background: linear-gradient(135deg, var(--accent), var(--accent-2));
     display: flex; align-items: center; justify-content: center; font-size: 16px;
   }
   .sidebar .sidebar-link {
-    display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px;
+    display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius-control);
     background: transparent; color: var(--muted); border: none; font-size: 14px; font-weight: 500;
     text-align: left; width: 100%; cursor: pointer; transition: background .15s ease, color .15s ease;
   }
@@ -123,7 +127,7 @@
      de la page Réglages, sans avoir à cliquer dedans puis sur l'onglet. */
   .sidebar-subnav { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 2px 14px; }
   .sidebar-sublink {
-    display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px;
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--radius-sm);
     background: transparent; color: var(--muted); border: none; font-size: 12.5px; font-weight: 500;
     text-align: left; width: 100%; cursor: pointer; transition: background .15s ease, color .15s ease;
   }
@@ -146,7 +150,7 @@
   .panel {
     background: var(--panel-glass);
     border: 1px solid var(--border-soft);
-    border-radius: 18px;
+    border-radius: var(--radius-lg);
     padding: 20px;
     margin-bottom: 16px;
     transition: border-color .15s ease;
@@ -159,7 +163,7 @@
   .panel::before {
     content: '';
     position: absolute; top: 0; left: 0; right: 0; height: 46%;
-    border-radius: 18px 18px 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     background: linear-gradient(180deg, rgba(255,255,255,.07), transparent);
     pointer-events: none;
   }
@@ -302,7 +306,7 @@
     padding: 20px 20px 10px;
     background: var(--panel);
     z-index: 2;
-    border-radius: 18px 18px 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     box-shadow: 0 8px 12px -8px rgba(0,0,0,.35);
   }
   /* Le souffleur reste à l'écran même si le pitch (plus long) fait défiler
@@ -352,7 +356,7 @@
   .souffleur-panel {
     background: var(--souffleur-bg);
     border: 1px solid var(--souffleur-border);
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
     padding: 18px;
     max-height: 92vh;
     overflow-y: auto;
@@ -370,13 +374,13 @@
   .dash-ambiance { font-size: 12px; color: var(--muted); font-weight: 500; text-transform: none; letter-spacing: 0; display: flex; align-items: center; gap: 5px; }
   .dash-ambiance .emoji { font-size: 16px; }
   .dash-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
-  .dash-metric { background: var(--item-bg); border-radius: 10px; padding: 8px; text-align: center; }
+  .dash-metric { background: var(--item-bg); border-radius: var(--radius-control); padding: 8px; text-align: center; }
   .dash-metric-num { font-size: 18px; font-weight: 700; display: inline-block; }
   .dash-metric-num.pulse { animation: dash-pulse-num .55s ease; }
   @keyframes dash-pulse-num { 0% { transform: scale(1); } 35% { transform: scale(1.25); color: var(--accent-2); } 100% { transform: scale(1); } }
   .dash-metric-lbl { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
   .dash-row { display: flex; gap: 10px; margin-bottom: 8px; }
-  .dash-col { flex: 1; background: var(--item-bg); border-radius: 10px; padding: 8px 10px; }
+  .dash-col { flex: 1; background: var(--item-bg); border-radius: var(--radius-control); padding: 8px 10px; }
   .dash-sub-label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
   .dash-gauge { height: 7px; border-radius: 4px; background: var(--border); overflow: hidden; }
   .dash-gauge-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 1s ease; }
@@ -406,10 +410,33 @@
     color: var(--item-text);
     border: 1px solid var(--souffleur-border);
     border-left: 3px solid var(--souffleur);
-    border-radius: 12px;
+    border-radius: var(--radius-control);
     padding: 12px 14px;
     margin-bottom: 10px;
     font-size: 14px;
+    transition: border-color .15s ease, transform .15s ease, box-shadow .15s ease;
+  }
+  /* Léger décollement au survol, en plus du changement de couleur de bordure
+     déjà présent, pour une carte qui réagit vraiment au pointeur. */
+  #suggestions .item:hover {
+    border-color: var(--souffleur);
+    transform: translateY(-3px);
+    box-shadow: 0 10px 24px -10px rgba(124,92,255,.45);
+  }
+  .history-item {
+    transition: background-color .15s ease, padding-left .15s ease;
+    border-radius: var(--radius-sm);
+  }
+  .history-item:hover {
+    background: var(--item-bg);
+    padding-left: 8px;
+  }
+  /* Apparition en cascade de la liste d'historique (au lieu de tout afficher
+     d'un coup) : chaque ligne arrive avec un léger décalage. */
+  @keyframes history-stagger-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  .history-item.stagger-in { opacity: 0; animation: history-stagger-in .35s ease forwards; }
+  @media (prefers-reduced-motion: reduce) {
+    .history-item.stagger-in { opacity: 1; animation: none; }
   }
   /* Carte colorée selon le niveau de confiance de la réponse (sources
      trouvées + pas de "je ne sais pas" détecté = confiance haute). */
@@ -6893,6 +6920,7 @@
     }
     historyListEl.innerHTML = '';
     let lastMonthKey = '';
+    let staggerIdx = 0;
     hist.forEach((m) => {
       const dMonth = new Date(m.date);
       const monthKey = isNaN(dMonth) ? '' : dMonth.getFullYear() + '-' + dMonth.getMonth();
@@ -6904,7 +6932,9 @@
         historyListEl.appendChild(monthHeader);
       }
       const item = document.createElement('div');
-      item.className = 'history-item';
+      item.className = 'history-item stagger-in';
+      item.style.animationDelay = (Math.min(staggerIdx, 20) * 0.04) + 's';
+      staggerIdx++;
       item.dataset.meetingId = m.id;
       const d = new Date(m.date);
       item.innerHTML = '<div class="title" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">' +
