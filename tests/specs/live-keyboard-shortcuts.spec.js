@@ -1,0 +1,70 @@
+// Vérifie les raccourcis clavier ajoutés le 20/12/2026 pour l'écran de
+// réunion en direct : Espace (pause/reprise), Q (capter une question),
+// Maj+Q (répondre au dernier passage), M (couper le micro), I (« au micro :
+// c'est moi »). Actifs uniquement pendant la réunion (revealedLive) et
+// jamais pendant une saisie de texte (input/textarea focus).
+
+const injectScript = `
+  window.__TEST__ = { done: false };
+  (async () => {
+    try {
+      revealedLive = true;
+      setupView.classList.add('hidden');
+      liveView.classList.remove('hidden');
+
+      const calls = { pause: 0, capture: 0, answerLast: 0, mute: 0, micIsMe: 0 };
+      souffleurPauseBtn.addEventListener('click', () => calls.pause++);
+      captureQuestionBtn.addEventListener('click', () => calls.capture++);
+      answerLastBtn.addEventListener('click', () => calls.answerLast++);
+      muteMicBtn.addEventListener('click', () => calls.mute++);
+      micIsMeBtn.addEventListener('click', () => calls.micIsMe++);
+
+      function setActive(el) { Object.defineProperty(document, 'activeElement', { value: el, configurable: true }); }
+      function press(code, shiftKey) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { code, shiftKey: !!shiftKey, bubbles: true, cancelable: true }));
+      }
+
+      // --- les 5 raccourcis déclenchent le bon bouton pendant la réunion ---
+      setActive(document.body);
+      press('Space');
+      press('KeyQ', false);
+      press('KeyQ', true);
+      press('KeyM');
+      press('KeyI');
+      const allFiredOnce = calls.pause === 1 && calls.capture === 1 && calls.answerLast === 1 && calls.mute === 1 && calls.micIsMe === 1;
+
+      // --- garde-fou : ignoré si le focus est dans un champ texte ---
+      const input = document.getElementById('freeChatInput');
+      setActive(input);
+      press('KeyM');
+      const ignoredWhileTyping = calls.mute === 1; // pas de 2e appel
+
+      // --- garde-fou : ignoré hors écran de réunion live ---
+      setActive(document.body);
+      revealedLive = false;
+      press('KeyI');
+      const ignoredWhenNotLive = calls.micIsMe === 1; // pas de 2e appel
+
+      window.__TEST__ = { done: true, allFiredOnce: allFiredOnce, ignoredWhileTyping: ignoredWhileTyping, ignoredWhenNotLive: ignoredWhenNotLive };
+    } catch (e) {
+      window.__TEST__ = { done: true, error: e.message, stack: e.stack };
+    }
+  })();
+`;
+
+function assert(result, pageErrors) {
+  const checks = [];
+  if (result.error) {
+    checks.push({ ok: false, label: 'pas d\'erreur runtime', detail: result.error });
+    return checks;
+  }
+  checks.push({ ok: result.allFiredOnce === true, label: 'les 5 raccourcis déclenchent chacun leur bouton (Espace/Q/Maj+Q/M/I)' });
+  checks.push({ ok: result.ignoredWhileTyping === true, label: 'un raccourci est ignoré quand le focus est dans un champ texte' });
+  checks.push({ ok: result.ignoredWhenNotLive === true, label: 'un raccourci est ignoré hors de l\'écran de réunion live' });
+  if (pageErrors && pageErrors.length) {
+    checks.push({ ok: false, label: 'pas d\'erreur JS sur la page', detail: pageErrors.join('; ') });
+  }
+  return checks;
+}
+
+module.exports = { name: 'live-keyboard-shortcuts', patchEmbeddings: false, injectScript: injectScript, assert: assert };

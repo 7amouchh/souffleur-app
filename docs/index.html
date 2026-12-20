@@ -1110,6 +1110,9 @@
         </div>
       </div>
       <div class="hint">Sert à détecter qu'on s'adresse à toi par ton prénom (même sans "tu"/"vous", et même avec plusieurs autres intervenants) pour déclencher directement une suggestion du souffleur.</div>
+      <h2 style="margin-top:20px;">Utilisation API (14 derniers jours)</h2>
+      <div class="hint">Nombre de requêtes IA par jour (indicatif, pas un quota exact) — utile pour repérer si un jour approche la limite gratuite avant que ça bloque en pleine réunion.</div>
+      <div id="apiUsageHistoryChart"></div>
     </div>
 
     <div class="panel settings-cat-panel hidden" data-settings-cat="sauvegarde" id="lfsPanel">
@@ -1136,6 +1139,12 @@
         Afficher une notification flottante à chaque nouvelle suggestion du souffleur
       </label>
       <div class="hint">À désactiver si une pop-up flottante te gêne pendant un partage d'écran — le badge sur "🗣️ Souffleur" et le bouton flottant en bas à droite restent actifs dans tous les cas.</div>
+      <label style="display:flex; align-items:center; gap:8px; color:var(--text); margin:12px 0 0;">
+        <input type="checkbox" id="desktopNotifEnabledCheckbox" style="width:auto;" />
+        Notification du système quand l'onglet n'est pas au premier plan
+      </label>
+      <div class="hint">Utile si tu bascules sur Teams/Zoom en plein écran pendant la réunion : sans ça, la notification flottante ci-dessus ne se voit que si l'onglet Souffleur est affiché. Ne sonne/s'affiche que si cet onglet n'a PAS le focus — jamais en double si tu le regardes déjà.</div>
+      <div class="status" id="desktopNotifStatus"></div>
     </div>
 
     <div class="panel settings-cat-panel hidden" data-settings-cat="connaissances">
@@ -2246,6 +2255,57 @@
     toastsEnabled = toastsEnabledCheckbox.checked;
     try { localStorage.setItem('souffleur_web_toasts_enabled', toastsEnabled ? 'on' : 'off'); } catch (e) {}
   });
+
+  // ---------------- Notification du système (onglet pas au premier plan) ----------------
+  // La notification flottante (toast ci-dessus) et le badge ne se voient que
+  // si l'onglet Souffleur est affiché. Pendant un entretien ou une réunion
+  // Teams/Zoom en plein écran sur un autre onglet, aucun signal ne passe.
+  // La Notification API du navigateur comble ce trou : elle s'affiche au
+  // niveau du système (même fenêtre réduite), mais UNIQUEMENT si cet onglet
+  // n'a pas le focus (document.hidden) — jamais en double de ce qu'on voit
+  // déjà à l'écran.
+  const desktopNotifEnabledCheckbox = $('desktopNotifEnabledCheckbox');
+  const desktopNotifStatusEl = $('desktopNotifStatus');
+  let desktopNotifEnabled = false;
+  try { desktopNotifEnabled = localStorage.getItem('souffleur_web_desktop_notif') === 'on'; } catch (e) {}
+  function renderDesktopNotifStatus() {
+    if (!desktopNotifStatusEl) return;
+    if (!('Notification' in window)) {
+      desktopNotifStatusEl.textContent = 'Non disponible dans ce navigateur.';
+    } else if (!desktopNotifEnabled) {
+      desktopNotifStatusEl.textContent = '';
+    } else if (Notification.permission === 'granted') {
+      desktopNotifStatusEl.textContent = '✅ Autorisées.';
+    } else if (Notification.permission === 'denied') {
+      desktopNotifStatusEl.textContent = '❌ Refusées au niveau du navigateur — à réautoriser dans les réglages du site.';
+    } else {
+      desktopNotifStatusEl.textContent = 'En attente d\'autorisation…';
+    }
+  }
+  if (desktopNotifEnabledCheckbox) {
+    desktopNotifEnabledCheckbox.checked = desktopNotifEnabled;
+    renderDesktopNotifStatus();
+    desktopNotifEnabledCheckbox.addEventListener('change', async () => {
+      desktopNotifEnabled = desktopNotifEnabledCheckbox.checked;
+      try { localStorage.setItem('souffleur_web_desktop_notif', desktopNotifEnabled ? 'on' : 'off'); } catch (e) {}
+      if (desktopNotifEnabled && 'Notification' in window && Notification.permission === 'default') {
+        try { await Notification.requestPermission(); } catch (e) {}
+      }
+      renderDesktopNotifStatus();
+    });
+  }
+  function notifyDesktopIfHidden(label, trigger) {
+    if (!desktopNotifEnabled) return;
+    if (!document.hidden) return; // l'onglet est déjà visible : le toast/badge suffit
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      const n = new Notification('🗣️ Souffleur : ' + label, {
+        body: trigger.length > 140 ? trigger.slice(0, 140) + '…' : trigger,
+        tag: 'souffleur-suggestion', // remplace la précédente au lieu d'empiler les notifs
+      });
+      n.onclick = () => { window.focus(); n.close(); };
+    } catch (e) { /* navigateur qui refuse silencieusement, pas bloquant */ }
+  }
   function showSouffleurToast(label, trigger, addressed, card) {
     if (!toastsEnabled) return;
     const toast = document.createElement('div');
@@ -2385,6 +2445,41 @@
       return;
     }
     maybeSuggest(last, 'Dernier passage', false, true);
+  });
+
+  // ---------------- Raccourcis clavier pendant la réunion ----------------
+  // Mains prises (clavier pour prendre des notes, souris loin pendant un
+  // entretien stressant) : évite d'avoir à viser un bouton précis pour les
+  // actions manuelles les plus utilisées en direct. Actifs uniquement sur
+  // l'écran de réunion (revealedLive) et jamais pendant une saisie de texte
+  // (input/textarea/select ou champ éditable), pour ne jamais voler une
+  // touche tapée dans les notes, le chat libre ou un champ de réglage.
+  document.addEventListener('keydown', (e) => {
+    if (!revealedLive) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const el = document.activeElement;
+    const tag = el && el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el && el.isContentEditable)) return;
+    const click = (btn) => { if (btn && !btn.disabled && btn.offsetParent !== null) btn.click(); };
+    switch (e.code) {
+      case 'Space':
+        e.preventDefault(); // sinon la page défile
+        click(souffleurPauseBtn);
+        break;
+      case 'KeyQ':
+        e.preventDefault();
+        if (e.shiftKey) click(answerLastBtn); // Maj+Q : répondre au dernier passage déjà dit
+        else click(captureQuestionBtn); // Q : capter la prochaine phrase comme question
+        break;
+      case 'KeyM':
+        e.preventDefault();
+        click(muteMicBtn);
+        break;
+      case 'KeyI':
+        e.preventDefault();
+        click(micIsMeBtn);
+        break;
+    }
   });
   async function askFreeQuestion() {
     const q = freeChatInput.value.trim();
@@ -4085,7 +4180,52 @@
     const u = loadApiUsage();
     u[provider] = (u[provider] || 0) + 1;
     try { localStorage.setItem('souffleur_web_api_usage', JSON.stringify(u)); } catch (e) {}
+    // Historique par jour (30 derniers jours gardés), mis à jour à chaque
+    // appel plutôt qu'en fin de journée : le compteur "aujourd'hui" se
+    // remet à zéro tout seul à minuit (voir loadApiUsage), donc sans ça
+    // l'historique perdrait le dernier jour si l'app n'est jamais rechargée
+    // juste avant minuit. Permet de repérer un jour où le quota gratuit a
+    // été atteint plus tôt que d'habitude (ex. pic lié à l'indexation RAG
+    // quotidienne), plutôt que de le découvrir en pleine réunion.
+    const hist = loadApiUsageHistory();
+    hist[u.date] = { groq: u.groq, gemini: u.gemini, fallback: u.fallback };
+    const dates = Object.keys(hist).sort();
+    while (dates.length > 30) { delete hist[dates.shift()]; }
+    saveApiUsageHistory(hist);
     renderGlobalStatusBar();
+  }
+  function loadApiUsageHistory() {
+    try { return JSON.parse(localStorage.getItem('souffleur_web_api_usage_history') || '{}'); } catch (e) { return {}; }
+  }
+  function saveApiUsageHistory(hist) {
+    try { localStorage.setItem('souffleur_web_api_usage_history', JSON.stringify(hist)); } catch (e) {}
+  }
+  function renderApiUsageHistoryChart() {
+    const el = $('apiUsageHistoryChart');
+    if (!el) return;
+    const hist = loadApiUsageHistory();
+    const today = loadApiUsage();
+    hist[today.date] = { groq: today.groq, gemini: today.gemini, fallback: today.fallback }; // toujours inclure aujourd'hui, même sans écriture préalable
+    const dates = Object.keys(hist).sort().slice(-14);
+    if (!dates.length) { el.innerHTML = '<div class="hint">Aucune requête IA enregistrée pour l\'instant.</div>'; return; }
+    const totals = dates.map((d) => {
+      const e = hist[d] || {};
+      return (e.groq || 0) + (e.gemini || 0) + (e.fallback || 0);
+    });
+    const maxTotal = Math.max(1, Math.max(...totals));
+    const barW = 20, gap = 6, chartH = 90;
+    const w = dates.length * (barW + gap) + gap;
+    let bars = '';
+    dates.forEach((d, i) => {
+      const h = Math.round((totals[i] / maxTotal) * (chartH - 16));
+      const x = gap + i * (barW + gap);
+      const y = chartH - h;
+      const dLabel = d.slice(8, 10) + '/' + d.slice(5, 7);
+      bars += '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + Math.max(h, 1) + '" rx="2" fill="var(--accent)"></rect>' +
+        (totals[i] ? '<text x="' + (x + barW / 2) + '" y="' + (y - 4) + '" text-anchor="middle" font-size="9" fill="var(--text)">' + totals[i] + '</text>' : '') +
+        '<text x="' + (x + barW / 2) + '" y="' + (chartH + 12) + '" text-anchor="middle" font-size="9" fill="var(--muted)">' + dLabel + '</text>';
+    });
+    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + (chartH + 24) + '" width="100%" style="max-width:520px;height:auto;">' + bars + '</svg>';
   }
   // "Points abordés" / "Questions à poser" : résumé régénéré périodiquement
   // (pas à chaque phrase, pour ne pas multiplier les appels IA) pendant la
@@ -4944,6 +5084,7 @@
     suggestionsEl.prepend(card);
     notifyNewSuggestion();
     showSouffleurToast(label, trigger, addressed, card);
+    notifyDesktopIfHidden(label, trigger);
     feedPipHud(label, trigger, card);
     const answerEl = card.querySelector('.a');
     const actionsEl = card.querySelector('.item-actions');
@@ -6984,6 +7125,7 @@
     settingsCatBtns.forEach((b) => b.classList.toggle('active', b.dataset.cat === cat));
     sidebarSettingsSublinks.forEach((b) => b.classList.toggle('active', b.dataset.settingsCat === cat));
     try { localStorage.setItem('souffleur_web_settings_cat', cat); } catch (e) {}
+    if (cat === 'essentiel') renderApiUsageHistoryChart(); // toujours recalculé à l'ouverture, jamais une vue périmée
   }
   settingsCatBtns.forEach((b) => b.addEventListener('click', () => setSettingsCat(b.dataset.cat)));
   // Sous-liens de la sidebar : amènent directement sur la bonne catégorie,
@@ -7006,7 +7148,7 @@
   const LFS_KEYS = [
     'souffleur_web_theme', 'souffleur_web_speaker_memory', 'souffleur_web_daijour_discussions',
     'souffleur_web_standard_discussions', 'souffleur_web_standard_kb', 'souffleur_web_config',
-    'souffleur_web_toasts_enabled', 'souffleur_web_glossary', 'souffleur_web_kb',
+    'souffleur_web_toasts_enabled', 'souffleur_web_desktop_notif', 'souffleur_web_glossary', 'souffleur_web_kb',
     'souffleur_web_keywords', 'souffleur_web_qa_history', 'souffleur_web_history',
     'souffleur_web_discussion_notes',
   ];
