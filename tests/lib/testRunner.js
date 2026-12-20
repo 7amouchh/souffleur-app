@@ -1,12 +1,16 @@
-// Petit harnais de test pour docs/index.html (app Souffleur, un seul fichier
-// HTML/CSS/JS). Principe : on prend le code source réel du fichier, on
-// l'exécute dans un vrai navigateur headless (Chromium via Playwright), on y
-// injecte un script de vérification juste avant la fermeture de l'IIFE
-// (`})();`) pour avoir accès aux fonctions/variables internes, et on lit le
-// résultat déposé dans `window.__TEST__`.
+// Petit harnais de test pour docs/index.html (app Souffleur). Depuis le
+// 20/12/2026, le CSS et le JS vivent dans des fichiers séparés
+// (docs/style.css, docs/app.js), chargés par index.html via <link>/<script
+// src>, plutôt que tout inliné dans un seul fichier. Principe inchangé : on
+// prend le code source réel, on l'exécute dans un vrai navigateur headless
+// (Chromium via Playwright), on injecte un script de vérification juste
+// avant la fermeture de l'IIFE (`})();`) dans app.js (et non plus dans
+// index.html) pour avoir accès aux fonctions/variables internes, et on lit
+// le résultat déposé dans `window.__TEST__`.
 //
-// Rien de tout ça n'écrit dans docs/ : la copie patchée vit dans un dossier
-// temporaire du système (os.tmpdir()), supprimé après chaque test.
+// Rien de tout ça n'écrit dans docs/ : la copie (HTML + CSS + JS patché) vit
+// dans un dossier temporaire du système (os.tmpdir()), servi par un petit
+// serveur HTTP local, et supprimé après chaque test.
 //
 // Les appels réseau réels (Gemini, Google Drive) ne sont jamais faits ici :
 // chaque spec choisit, dans son propre injectScript, ce qu'elle monkeypatch
@@ -20,7 +24,14 @@ const http = require('http');
 
 const PLAYWRIGHT_MODULE_PATH = '/home/claude/.npm-global/lib/node_modules/playwright';
 const CHROME_PATH = '/usr/bin/google-chrome';
-const SOURCE_PATH = path.join(__dirname, '..', '..', 'docs', 'index.html');
+const DOCS_DIR = path.join(__dirname, '..', '..', 'docs');
+const SOURCE_PATH = path.join(DOCS_DIR, 'index.html');
+const JS_SOURCE_PATH = path.join(DOCS_DIR, 'app.js');
+const CSS_SOURCE_PATH = path.join(DOCS_DIR, 'style.css');
+
+function readJsSource() {
+  return fs.readFileSync(JS_SOURCE_PATH, 'utf8');
+}
 
 function readSource() {
   return fs.readFileSync(SOURCE_PATH, 'utf8');
@@ -54,7 +65,7 @@ function patchDeterministicEmbeddings(html) {
     });
   }`;
   if (html.indexOf(oldOne) === -1) {
-    throw new Error('patchDeterministicEmbeddings: bloc ragEmbedOne introuvable — docs/index.html a changé de forme, met à jour tests/lib/testRunner.js');
+    throw new Error('patchDeterministicEmbeddings: bloc ragEmbedOne introuvable — docs/app.js a changé de forme, met à jour tests/lib/testRunner.js');
   }
   const newOne = `  function __testHashVec__(text) {
     const dim = 48;
@@ -94,20 +105,29 @@ function patchDeterministicEmbeddings(html) {
         }, 4);
         result.forEach((e) => out.push((e && e.values) || null));`;
   if (html.indexOf(oldBatch) === -1) {
-    throw new Error('patchDeterministicEmbeddings: bloc ragEmbedBatch introuvable — docs/index.html a changé de forme, met à jour tests/lib/testRunner.js');
+    throw new Error('patchDeterministicEmbeddings: bloc ragEmbedBatch introuvable — docs/app.js a changé de forme, met à jour tests/lib/testRunner.js');
   }
   const newBatch = `        const result = slice.map((t) => ({ values: __testHashVec__(t) }));
         result.forEach((e) => out.push((e && e.values) || null));`;
   return html.replace(oldBatch, newBatch);
 }
 
-function injectBeforeClose(html, script) {
-  const marker = '})();\n</script>';
-  const count = html.split(marker).length - 1;
-  if (count !== 1) {
-    throw new Error('injectBeforeClose: attendu exactement un marqueur de fermeture d\'IIFE, trouvé ' + count);
+// Le marqueur de fermeture d'IIFE (`})();`) vit maintenant dans app.js, plus
+// dans index.html : on injecte donc le script de vérification dans le JS
+// externe, pas dans la page. Le motif `})();` apparaît plusieurs fois dans le
+// fichier (IIFE internes), donc on cible précisément la TOUTE DERNIÈRE
+// occurrence — celle qui ferme l'IIFE englobant tout app.js — plutôt que
+// d'exiger une occurrence unique comme avant la séparation CSS/JS.
+function injectBeforeClose(js, script) {
+  const marker = '})();';
+  const lastIndex = js.lastIndexOf(marker);
+  if (lastIndex === -1) {
+    throw new Error('injectBeforeClose: marqueur de fermeture d\'IIFE introuvable dans app.js');
   }
-  return html.replace(marker, script + '\n})();\n</script>');
+  if (!js.slice(lastIndex).trim().match(/^\}\)\(\);\s*$/)) {
+    throw new Error('injectBeforeClose: la dernière occurrence de "})();" n\'est pas en toute fin de fichier — app.js a peut-être changé de forme');
+  }
+  return js.slice(0, lastIndex) + script + '\n' + js.slice(lastIndex);
 }
 
 function startStaticServer(dir) {
@@ -119,7 +139,10 @@ function startStaticServer(dir) {
       fs.readFile(filePath, (err, data) => {
         if (err) { res.writeHead(404); res.end('not found'); return; }
         const ext = path.extname(filePath);
-        const type = ext === '.html' ? 'text/html; charset=utf-8' : ext === '.js' ? 'application/javascript' : 'application/octet-stream';
+        const type = ext === '.html' ? 'text/html; charset=utf-8'
+          : ext === '.js' ? 'application/javascript'
+          : ext === '.css' ? 'text/css; charset=utf-8'
+          : 'application/octet-stream';
         res.writeHead(200, { 'Content-Type': type });
         res.end(data);
       });
@@ -133,13 +156,15 @@ function startStaticServer(dir) {
 //   (ou { done: true, error, stack } en cas d'exception).
 // patchEmbeddings : true pour les specs qui utilisent le RAG (voir plus haut).
 async function runPageTest({ injectScript, patchEmbeddings = false, timeoutMs = 20000 }) {
-  let html = readSource();
-  if (patchEmbeddings) html = patchDeterministicEmbeddings(html);
-  html = injectBeforeClose(html, injectScript);
+  const html = readSource();
+  let js = readJsSource();
+  if (patchEmbeddings) js = patchDeterministicEmbeddings(js);
+  js = injectBeforeClose(js, injectScript);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'souffleur-test-'));
-  const htmlPath = path.join(tmpDir, 'index.html');
-  fs.writeFileSync(htmlPath, html);
+  fs.writeFileSync(path.join(tmpDir, 'index.html'), html);
+  fs.writeFileSync(path.join(tmpDir, 'app.js'), js);
+  fs.copyFileSync(CSS_SOURCE_PATH, path.join(tmpDir, 'style.css'));
 
   const server = await startStaticServer(tmpDir);
   const port = server.address().port;
