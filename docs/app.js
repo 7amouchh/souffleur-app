@@ -460,9 +460,9 @@
   function renderSubjectPickCards(subjects) {
     subjectPickWrap.classList.remove('hidden');
     subjectPickCardsEl.innerHTML = '';
-    subjects.forEach((s) => {
+    subjects.forEach((s, i) => {
       const card = document.createElement('div');
-      card.className = 'card';
+      card.className = 'card card-rot-' + ((i % 5) + 1);
       card.innerHTML = '<h4>' + escapeHtml(s) + '</h4>';
       card.addEventListener('click', () => {
         selectedDaijourSubjects = [s];
@@ -484,9 +484,9 @@
       discussionCardsEl.innerHTML = '<div class="hint">Aucune discussion pour l\'instant — ajoute-la ci-dessous, ou synchronise ton Drive.</div>';
       return;
     }
-    list.forEach((item) => {
+    list.forEach((item, i) => {
       const card = document.createElement('div');
-      card.className = 'card';
+      card.className = 'card card-rot-' + ((i % 5) + 1);
       const subjects = Array.from(item.subjects);
       const subjectsText = subjects.join(' · ') || 'Sans sujet particulier';
       card.innerHTML = '<h4>' + escapeHtml(item.name) + '</h4><p>' + escapeHtml(subjectsText) + '</p>';

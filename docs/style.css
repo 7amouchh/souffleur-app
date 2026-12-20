@@ -546,6 +546,35 @@
     cursor: pointer; background: var(--input-bg); transition: border-color .15s ease;
   }
   .card:hover { border-color: var(--border-soft); }
+  /* Chaque carte a sa propre teinte de fond, pour les distinguer au premier
+     coup d'œil (avant, les 3 cartes "Type de réunion" et toutes les cartes de
+     discussion avaient exactement le même fond gris). Fixe pour
+     Daijour/Standard/Entretien (nombre fixe de cartes) ; palette tournante
+     (.card-rot-1 à 5) pour les listes générées dynamiquement (discussions,
+     sujets), dont le nombre varie. Couleurs reprises des tokens existants
+     (--accent, --accent-2, --warn, --ok, --tr-color) : aucune nouvelle
+     couleur introduite. Placé avant .card.selected pour que la sélection
+     garde la priorité sur la teinte de fond. */
+  .card-daijour, .card-rot-1 {
+    background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 20%, transparent), var(--input-bg) 65%);
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  }
+  .card-standard, .card-rot-2 {
+    background: linear-gradient(145deg, color-mix(in srgb, var(--accent-2) 16%, transparent), var(--input-bg) 65%);
+    border-color: color-mix(in srgb, var(--accent-2) 35%, var(--border));
+  }
+  .card-entretien, .card-rot-3 {
+    background: linear-gradient(145deg, color-mix(in srgb, var(--warn) 16%, transparent), var(--input-bg) 65%);
+    border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+  }
+  .card-rot-4 {
+    background: linear-gradient(145deg, color-mix(in srgb, var(--ok) 16%, transparent), var(--input-bg) 65%);
+    border-color: color-mix(in srgb, var(--ok) 35%, var(--border));
+  }
+  .card-rot-5 {
+    background: linear-gradient(145deg, color-mix(in srgb, var(--tr-color) 16%, transparent), var(--input-bg) 65%);
+    border-color: color-mix(in srgb, var(--tr-color) 35%, var(--border));
+  }
   .card.selected {
     border: 2px solid transparent;
     background: linear-gradient(var(--selected-bg), var(--selected-bg)) padding-box,
