@@ -1924,6 +1924,18 @@
       delete discussionNotes[name];
       saveDiscussionNotes();
       deleteHistoryByTopic(name);
+      // Retire aussi les passages RAG déjà indexés pour cette discussion :
+      // sans ça, le texte brut et les embeddings de la discussion restaient
+      // indéfiniment dans le cache (IndexedDB + fichier de sauvegarde locale
+      // si configuré), alors que l'utilisateur vient de demander une
+      // suppression définitive.
+      const deletedScope = 'standard:' + name;
+      if (ragIndex.some((c) => (c.scope || 'daijour') === deletedScope)) {
+        ragIndex = ragIndex.filter((c) => (c.scope || 'daijour') !== deletedScope);
+        ragCacheSave({ builtAt: ragIndexBuiltAt, chunks: ragIndex });
+        if (ragFileHandle) ragFsWriteNow();
+        updateRagStatus();
+      }
       selectedStandardDiscussion = '';
       topicInput.value = '';
       applyNotesForCurrentDiscussion();
