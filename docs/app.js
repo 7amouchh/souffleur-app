@@ -1977,9 +1977,22 @@
           kbChars += part.length;
         }
       });
-      // Fusionne : un terme déjà présent localement garde sa définition locale.
-      const known = new Set(glossary.map((g) => g.term.toLowerCase()));
-      driveGlossary.forEach((g) => { if (!known.has(g.term.toLowerCase())) { glossary.push(g); known.add(g.term.toLowerCase()); } });
+      // Fusionne : un terme déjà présent localement garde sa définition
+      // locale SAUF si elle est vide, auquel cas on la complète avec celle
+      // venue de Drive (on n'écrase jamais une définition non vide déjà
+      // saisie/modifiée par l'utilisateur).
+      const known = new Map(glossary.map((g) => [g.term.toLowerCase(), g]));
+      driveGlossary.forEach((g) => {
+        const key = g.term.toLowerCase();
+        const existing = known.get(key);
+        if (!existing) {
+          const entry = { term: g.term, def: g.def || '' };
+          glossary.push(entry);
+          known.set(key, entry);
+        } else if (!existing.def && g.def) {
+          existing.def = g.def;
+        }
+      });
       saveGlossary();
       renderGlossary();
       // driveKbText reste la base "tronquée à 4000 caractères" historique :
