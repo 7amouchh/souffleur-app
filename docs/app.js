@@ -161,9 +161,6 @@
   const newGlossaryTerm = $('newGlossaryTerm');
   const newGlossaryDef = $('newGlossaryDef');
   const addGlossaryBtn = $('addGlossaryBtn');
-  const kbFileInput = $('kbFileInput');
-  const kbStatusEl = $('kbStatus');
-  const clearKbBtn = $('clearKbBtn');
   const translateEnabledEl = $('translateEnabled');
   const translateEnabledLiveEl = $('translateEnabledLive');
   const muteMicBtn = $('muteMicBtn');
@@ -311,7 +308,6 @@
   let triggerKeywords = [];
   let actions = [];
   let glossary = []; // [{term, def}]
-  let customKb = ''; // texte concaténé des fichiers importés
   let qaHistory = []; // [{question, answer, date}] mémoire inter-réunions du souffleur
   // Mémoire des intervenants par discussion : { [discussionName]: { speakerKey: nom } }.
   // Approximation (pas de vraie empreinte vocale) : préremplit les noms déjà
@@ -848,9 +844,6 @@
       glossary = JSON.parse(localStorage.getItem('souffleur_web_glossary') || '[]');
     } catch (e) { glossary = []; }
     try {
-      customKb = localStorage.getItem('souffleur_web_kb') || '';
-    } catch (e) { customKb = ''; }
-    try {
       qaHistory = JSON.parse(localStorage.getItem('souffleur_web_qa_history') || '[]');
     } catch (e) { qaHistory = []; }
     try {
@@ -867,7 +860,6 @@
     } catch (e) { standardKb = {}; }
     renderKeywordChips();
     renderGlossary();
-    renderKbStatus();
   }
   function saveDaijourDiscussions() {
     try { localStorage.setItem('souffleur_web_daijour_discussions', JSON.stringify(daijourDiscussions)); } catch (e) {}
@@ -1420,48 +1412,14 @@
     uploadTextToDrive(GLOSSARY_DRIVE_FILE, glossaryToText(glossary)).catch(() => {});
   }
 
-  // ---------------- Base de connaissance importée ----------------
-  function renderKbStatus() {
-    if (customKb.trim()) {
-      kbStatusEl.textContent = 'Base importée : ' + Math.round(customKb.length / 1000) + ' k caractères.';
-    } else {
-      kbStatusEl.textContent = 'Aucune base importée.';
-    }
-  }
-  kbFileInput.addEventListener('change', async () => {
-    const files = Array.from(kbFileInput.files || []);
-    if (files.length === 0) return;
-    const texts = await Promise.all(files.map((f) => f.text()));
-    customKb = texts.join('\n\n---\n\n');
-    try { localStorage.setItem('souffleur_web_kb', customKb); } catch (e) {
-      kbStatusEl.textContent = 'Erreur : fichier(s) trop volumineux pour le stockage local.';
-      return;
-    }
-    renderKbStatus();
-    kbFileInput.value = '';
-  });
-  clearKbBtn.addEventListener('click', () => {
-    customKb = '';
-    try { localStorage.removeItem('souffleur_web_kb'); } catch (e) {}
-    renderKbStatus();
-  });
-
-  // Contexte complet envoyé à l'IA : notes de préparation + glossaire + base importée + base Drive.
+  // Contexte complet envoyé à l'IA : notes de préparation + glossaire + base Drive.
   // Chaque morceau est plafonné pour éviter un prompt trop gros pour l'IA
   // (ex. erreur Groq "Request too large" / 413 si la base de connaissance
   // ou les notes sont trop longues).
   let driveKbText = ''; // récupéré en mémoire seulement (pas persisté dans localStorage)
-  // base-connaissance-daijour.md : contrairement aux autres fichiers Drive
-  // (soumis au budget partagé KB_CHAR_BUDGET de performDriveSync()), ce
-  // fichier est TOUJOURS inclus en entier dans le contexte envoyé à l'IA
-  // (demande explicite de Mohamed du 21/12 : faciliter la réponse du
-  // souffleur), en plus de rester indexé en RAG comme les autres fichiers.
-  let driveKbAlwaysText = '';
-  const KB_ALWAYS_FULL_FILE = 'base-connaissance-daijour.md';
   const CTX_PART_BUDGET = 4000; // par morceau
   const RAG_CTX_BUDGET = 16000; // bloc RAG : déjà une sélection de passages pertinents (pas un texte brut), inutile de le retronquer à 4000
-  const GLOSSARY_CTX_BUDGET = 40000; // glossaire personnel : toujours inclus en entier (même demande), jamais tronqué à 4000 en pratique
-  const KB_ALWAYS_CTX_BUDGET = 30000; // idem pour base-connaissance-daijour.md
+  const GLOSSARY_CTX_BUDGET = 40000; // glossaire personnel : toujours inclus en entier (demande de Mohamed du 21/12), jamais tronqué à 4000 en pratique
   function capText(text, max) {
     return text.length > max ? text.slice(0, max) + '\n[...tronqué, trop long...]' : text;
   }
@@ -1563,12 +1521,6 @@
       // pas le budget générique de 4000) — demande de Mohamed du 21/12 pour
       // faciliter la réponse du souffleur, même avec un gros glossaire.
       if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + capText(glossaryToText(glossary), GLOSSARY_CTX_BUDGET));
-      if (customKb.trim()) parts.push('Base de connaissance :\n' + capText(customKb.trim(), CTX_PART_BUDGET));
-      // base-connaissance-daijour.md : toujours inclus EN ENTIER lui aussi
-      // (même demande), indépendamment du RAG/driveKbText ci-dessous.
-      if (driveKbAlwaysText.trim()) {
-        parts.push('Base de connaissance DAIJOUR (document complet, toujours inclus) :\n' + capText(driveKbAlwaysText.trim(), KB_ALWAYS_CTX_BUDGET));
-      }
       // RAG : si un index sémantique existe, on ne garde que les passages
       // les plus pertinents pour ragQueryText (toute la base Drive, sans
       // coupe) ; sinon (pas d'index, pas de requête, ou échec de la
@@ -1585,15 +1537,13 @@
   }
 
   // Base de connaissances « sourçable » : uniquement les parties qui
-  // ressemblent à une vraie base (glossaire + base perso + base Drive en
-  // Daijour, base de la discussion en Standard) — pas l'historique ni les
-  // notes de préparation, qui ne sont pas découpés en sections « ## Titre ».
+  // ressemblent à une vraie base (glossaire + base Drive en Daijour, base de
+  // la discussion en Standard) — pas l'historique ni les notes de
+  // préparation, qui ne sont pas découpés en sections « ## Titre ».
   function sourceKbText() {
     if (meetingType === 'daijour') {
       const parts = [];
-      if (customKb.trim()) parts.push(customKb.trim());
       if (driveKbText.trim()) parts.push(driveKbText.trim());
-      if (driveKbAlwaysText.trim()) parts.push('## Base de connaissance DAIJOUR\n\n' + driveKbAlwaysText.trim());
       if (glossary.length) parts.push('## Glossaire personnel\n\n' + glossaryToText(glossary));
       return parts.join('\n\n');
     }
@@ -1980,7 +1930,6 @@
       let kbChars = 0;
       let driveGlossary = [];
       let skipped = 0;
-      let newDriveAlwaysText = '';
       fresh.concat(base).forEach((f) => {
         const path = (f.path || '').split('/').pop();
         if (path === GLOSSARY_DRIVE_FILE) {
@@ -1990,20 +1939,12 @@
             (f.text || '').split(',').map((t) => t.trim()).filter(Boolean).map((t) => ({ term: t, def: '' }))
           );
         } else if ((f.text || '').trim()) {
-          // base-connaissance-daijour.md est capturé en entier ICI, à part,
-          // AVANT le contrôle de budget ci-dessous : il ne doit jamais être
-          // sauté/tronqué même si d'autres fichiers (comptes-rendus...) ont
-          // déjà rempli le budget partagé KB_CHAR_BUDGET. Il reste par
-          // ailleurs traité normalement ci-dessous (donc toujours aussi
-          // dans driveKbText/RAG comme n'importe quel autre fichier).
-          if (path === KB_ALWAYS_FULL_FILE) newDriveAlwaysText = f.text;
           if (kbChars >= KB_CHAR_BUDGET) { skipped++; return; }
           const part = '## ' + f.path + (f.modified ? ' (modifié le ' + f.modified + ')' : '') + '\n' + f.text;
           kbParts.push(part);
           kbChars += part.length;
         }
       });
-      driveKbAlwaysText = newDriveAlwaysText;
       // Fusionne : un terme déjà présent localement garde sa définition
       // locale SAUF si elle est vide, auquel cas on la complète avec celle
       // venue de Drive (on n'écrase jamais une définition non vide déjà
@@ -6251,7 +6192,6 @@
       daijourDiscussions: JSON.parse(localStorage.getItem('souffleur_web_daijour_discussions') || 'null'),
       triggerKeywords: JSON.parse(localStorage.getItem('souffleur_web_keywords') || 'null'),
       speakerMemory: JSON.parse(localStorage.getItem('souffleur_web_speaker_memory') || 'null'),
-      kb: JSON.parse(localStorage.getItem('souffleur_web_kb') || 'null'),
     };
   }
   if (exportAllBtn) {
@@ -6291,7 +6231,6 @@
       if (bundle.daijourDiscussions) { localStorage.setItem('souffleur_web_daijour_discussions', JSON.stringify(bundle.daijourDiscussions)); restoredCount++; }
       if (bundle.triggerKeywords) { localStorage.setItem('souffleur_web_keywords', JSON.stringify(bundle.triggerKeywords)); restoredCount++; }
       if (bundle.speakerMemory) { localStorage.setItem('souffleur_web_speaker_memory', JSON.stringify(bundle.speakerMemory)); restoredCount++; }
-      if (bundle.kb) { localStorage.setItem('souffleur_web_kb', JSON.stringify(bundle.kb)); restoredCount++; }
       if (!restoredCount) throw new Error('Aucune donnée reconnue dans ce fichier.');
       exportImportStatusEl.textContent = '✅ Sauvegarde restaurée. Rechargement...';
       exportImportStatusEl.className = 'status ok';
@@ -6341,7 +6280,7 @@
   const LFS_KEYS = [
     'souffleur_web_theme', 'souffleur_web_speaker_memory', 'souffleur_web_daijour_discussions',
     'souffleur_web_standard_discussions', 'souffleur_web_standard_kb', 'souffleur_web_config',
-    'souffleur_web_toasts_enabled', 'souffleur_web_desktop_notif', 'souffleur_web_glossary', 'souffleur_web_kb',
+    'souffleur_web_toasts_enabled', 'souffleur_web_desktop_notif', 'souffleur_web_glossary',
     'souffleur_web_keywords', 'souffleur_web_qa_history', 'souffleur_web_history',
     'souffleur_web_discussion_notes',
   ];
