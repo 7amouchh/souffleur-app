@@ -2892,14 +2892,17 @@
     const todayUsage = loadApiUsage();
     const todayTotal = (todayUsage.groq || 0) + (todayUsage.gemini || 0) + (todayUsage.cohere || 0) + (todayUsage.sambanova || 0) + (todayUsage.fallback || 0);
     const tiles = [
-      [hist.length, 'réunions au total'],
-      [thisWeek, 'cette semaine'],
-      [pendingActions, 'actions en attente'],
-      [glossary.length, 'termes au glossaire'],
-      [todayTotal, "appels IA aujourd'hui"],
+      [hist.length, 'réunions au total', '📅', 'var(--accent)'],
+      [thisWeek, 'cette semaine', '🗓️', 'var(--accent-2)'],
+      [pendingActions, 'actions en attente', '✅', 'var(--warn)'],
+      [glossary.length, 'termes au glossaire', '📚', 'var(--ok)'],
+      [todayTotal, "appels IA aujourd'hui", '⚡', '#c77dff'],
     ];
-    dashboardStatsRowEl.innerHTML = tiles.map(([n, l]) =>
-      '<div class="stat-tile"><div class="n">' + n + '</div><div class="l">' + l + '</div></div>'
+    dashboardStatsRowEl.innerHTML = tiles.map(([n, l, icon, color]) =>
+      '<div class="stat-tile" style="--tile-c:' + color + ';">' +
+        '<div class="stat-tile-icon">' + icon + '</div>' +
+        '<div><div class="n">' + n + '</div><div class="l">' + l + '</div></div>' +
+      '</div>'
     ).join('');
     renderApiUsageHistoryChart('dashboardApiUsageChart');
     const MEETING_TYPE_LABELS = { daijour: 'Daijour', standard: 'Standard', entretien: 'Entretien' };

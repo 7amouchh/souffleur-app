@@ -47,10 +47,16 @@
     <div class="dashboard-grid">
       <div class="panel">
         <h2>⚡ Accès rapide</h2>
-        <div class="controls" style="flex-wrap:wrap;">
-          <button id="dashQuickNewMeetingBtn" type="button">➕ Nouvelle réunion</button>
-          <button class="secondary" id="dashQuickHistoryBtn" type="button">🗂️ Voir l'historique</button>
-          <button class="secondary" id="dashQuickGlossaryBtn" type="button">📚 Glossaire</button>
+        <div class="quick-tiles" id="dashboardQuickActions">
+          <button class="quick-tile" id="dashQuickNewMeetingBtn" type="button">
+            <span class="quick-tile-icon">➕</span><span>Nouvelle<br>réunion</span>
+          </button>
+          <button class="quick-tile" id="dashQuickHistoryBtn" type="button">
+            <span class="quick-tile-icon">🗂️</span><span>Voir<br>l'historique</span>
+          </button>
+          <button class="quick-tile" id="dashQuickGlossaryBtn" type="button">
+            <span class="quick-tile-icon">📚</span><span>Glossaire</span>
+          </button>
         </div>
       </div>
       <div class="panel">
