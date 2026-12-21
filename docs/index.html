@@ -10,27 +10,27 @@
 </head>
 <body>
 <div class="app-shell">
-  <nav class="sidebar">
-    <div class="sidebar-logo"><span class="logo-badge">🗣️</span> Souffleur</div>
+  <nav class="sidebar collapsed" id="appSidebar">
+    <div class="sidebar-logo"><span class="logo-badge">🗣️</span><span class="sidebar-label">Souffleur</span></div>
     <div class="sidebar-search">
       <input type="text" id="globalSearchInput" placeholder="🔍 Rechercher partout..." autocomplete="off" />
       <div id="globalSearchResults" class="hidden"></div>
     </div>
-    <button id="tabDashboardBtn" class="sidebar-link active">🏠 Dashboard</button>
-    <button id="tabMeetingBtn" class="sidebar-link">📡 Réunion</button>
-    <button id="tabHistoryBtn" class="sidebar-link">🗂️ Historique</button>
-    <button id="tabSettingsBtn" class="sidebar-link">⚙️ Réglages</button>
+    <button id="tabDashboardBtn" class="sidebar-link active"><span class="sidebar-icon">🏠</span><span class="sidebar-label">Dashboard</span></button>
+    <button id="tabMeetingBtn" class="sidebar-link"><span class="sidebar-icon">📡</span><span class="sidebar-label">Réunion</span></button>
+    <button id="tabHistoryBtn" class="sidebar-link"><span class="sidebar-icon">🗂️</span><span class="sidebar-label">Historique</span></button>
+    <button id="tabSettingsBtn" class="sidebar-link"><span class="sidebar-icon">⚙️</span><span class="sidebar-label">Réglages</span></button>
     <div class="sidebar-subnav">
-      <button class="sidebar-sublink" type="button" data-settings-cat="essentiel">🔑 Essentiel</button>
-      <button class="sidebar-sublink" type="button" data-settings-cat="sauvegarde">💾 Sauvegarde</button>
-      <button class="sidebar-sublink" type="button" data-settings-cat="live">🎥 Pendant la réunion</button>
-      <button class="sidebar-sublink" type="button" data-settings-cat="connaissances">📚 Connaissances</button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="essentiel"><span class="sidebar-icon">🔑</span><span class="sidebar-label">Essentiel</span></button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="sauvegarde"><span class="sidebar-icon">💾</span><span class="sidebar-label">Sauvegarde</span></button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="live"><span class="sidebar-icon">🎥</span><span class="sidebar-label">Pendant la réunion</span></button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="connaissances"><span class="sidebar-icon">📚</span><span class="sidebar-label">Connaissances</span></button>
     </div>
     <div class="sidebar-footer">
-      <button class="secondary small" id="exportAllBtn" type="button">⬇️ Tout exporter</button>
-      <button class="secondary small" id="changelogBtn" type="button">ℹ️ Nouveautés</button>
+      <button class="secondary small" id="exportAllBtn" type="button"><span class="sidebar-icon">⬇️</span><span class="sidebar-label">Tout exporter</span></button>
+      <button class="secondary small" id="changelogBtn" type="button"><span class="sidebar-icon">ℹ️</span><span class="sidebar-label">Nouveautés</span></button>
       <div id="changelogPopover" class="hidden"></div>
-      <button class="secondary small" id="themeToggleBtn" type="button">☀️ Clair</button>
+      <button class="secondary small" id="themeToggleBtn" type="button"><span class="sidebar-icon">☀️</span><span class="sidebar-label">Clair</span></button>
     </div>
   </nav>
   <div class="main-area">

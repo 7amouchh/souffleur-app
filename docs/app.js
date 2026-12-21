@@ -230,7 +230,18 @@
   // ---------------- Thème clair / sombre ----------------
   function applyTheme(theme) {
     document.documentElement.dataset.theme = theme;
-    themeToggleBtn.textContent = theme === 'light' ? '🌙 Sombre' : '☀️ Clair';
+    // Ne touche que l'icône + le libellé (spans), jamais tout le bouton :
+    // depuis le menu repliable (22/12/2026), le bouton contient aussi un
+    // <span class="sidebar-label"> que le CSS masque/affiche selon l'état
+    // replié/survolé — un textContent sur tout le bouton écraserait ce span.
+    const icon = themeToggleBtn.querySelector('.sidebar-icon');
+    const label = themeToggleBtn.querySelector('.sidebar-label');
+    if (icon && label) {
+      icon.textContent = theme === 'light' ? '🌙' : '☀️';
+      label.textContent = theme === 'light' ? 'Sombre' : 'Clair';
+    } else {
+      themeToggleBtn.textContent = theme === 'light' ? '🌙 Sombre' : '☀️ Clair';
+    }
   }
   (function initTheme() {
     let theme = 'dark';

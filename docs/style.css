@@ -95,6 +95,7 @@
   .sidebar {
     width: 230px; flex: none; background: var(--sidebar-bg); border-right: 1px solid var(--border);
     padding: 20px 14px; display: flex; flex-direction: column; gap: 3px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    transition: width .2s cubic-bezier(.4,0,.2,1);
   }
   .sidebar-logo { display: flex; align-items: center; gap: 10px; padding: 6px 10px 20px; font-weight: 800; font-size: 16px; }
   .sidebar-logo .logo-badge {
@@ -127,6 +128,40 @@
   .sidebar-sublink.active { background: var(--selected-bg); color: #c9bbff; font-weight: 600; }
   html[data-theme="light"] .sidebar-sublink.active { color: var(--accent); }
   .sidebar-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+
+  /* Menu replié/survolé (22/12/2026), demandé par Mohamed : par défaut le
+     menu est réduit à une colonne d'icônes (plus de place pour le contenu à
+     droite), et s'élargit automatiquement au survol de la souris pour
+     laisser la place aux libellés — jamais complètement masqué, toujours
+     cliquable même replié. Pur CSS (:hover), pas de JS : .sidebar.collapsed
+     est la largeur réduite, .sidebar.collapsed:hover reprend la largeur
+     normale. .main-area étant flex:1, il regagne automatiquement l'espace
+     libéré par le repli (pas besoin d'ajuster sa largeur à la main). */
+  .sidebar.collapsed { width: 68px; overflow: hidden; }
+  .sidebar.collapsed:hover { width: 230px; overflow-y: auto; overflow-x: hidden; z-index: 20; box-shadow: 8px 0 24px rgba(0,0,0,.25); }
+  .sidebar-icon { flex: none; display: inline-flex; width: 20px; justify-content: center; }
+  .sidebar-label {
+    white-space: nowrap; overflow: hidden; opacity: 1; transition: opacity .15s ease .05s;
+  }
+  .sidebar.collapsed .sidebar-label,
+  .sidebar.collapsed .sidebar-search,
+  .sidebar.collapsed .sidebar-subnav {
+    opacity: 0; pointer-events: none; transition: opacity .1s ease;
+  }
+  .sidebar.collapsed .sidebar-search, .sidebar.collapsed .sidebar-subnav { max-height: 0; margin: 0; }
+  .sidebar.collapsed:hover .sidebar-label,
+  .sidebar.collapsed:hover .sidebar-search,
+  .sidebar.collapsed:hover .sidebar-subnav {
+    opacity: 1; pointer-events: auto; transition: opacity .15s ease .08s;
+  }
+  .sidebar.collapsed:hover .sidebar-search, .sidebar.collapsed:hover .sidebar-subnav { max-height: 400px; margin: inherit; }
+  .sidebar.collapsed .sidebar-logo { justify-content: center; padding-left: 0; padding-right: 0; }
+  .sidebar.collapsed .sidebar-link, .sidebar.collapsed .sidebar-footer button { justify-content: center; padding-left: 0; padding-right: 0; }
+  .sidebar.collapsed:hover .sidebar-logo,
+  .sidebar.collapsed:hover .sidebar-link,
+  .sidebar.collapsed:hover .sidebar-footer button { justify-content: flex-start; padding-left: 12px; padding-right: 12px; }
+  .sidebar.collapsed .sidebar-link.active { padding-left: 0; border-left-width: 0; }
+  .sidebar.collapsed:hover .sidebar-link.active { padding-left: 9px; border-left-width: 3px; }
   /* Mobile : la barre latérale passe au-dessus du contenu, en bandeau
      horizontal scrollable, plutôt que de rester figée à 230px de large
      (qui écrasait tout le reste de l'écran sur téléphone). Placé APRÈS les
@@ -139,8 +174,13 @@
       width: auto; height: auto; position: static; flex-direction: row;
       overflow-x: auto; overflow-y: visible; gap: 6px; padding: 10px 12px;
     }
+    .sidebar.collapsed, .sidebar.collapsed:hover {
+      width: auto; height: auto; position: static; flex-direction: row;
+      overflow-x: auto; overflow-y: visible; gap: 6px; padding: 10px 12px; box-shadow: none;
+    }
     .sidebar-logo, .sidebar-footer, .sidebar-subnav { display: none; }
-    .sidebar .sidebar-link { width: auto; white-space: nowrap; padding: 8px 10px; }
+    .sidebar .sidebar-link { width: auto; white-space: nowrap; padding: 8px 10px !important; justify-content: flex-start !important; }
+    .sidebar .sidebar-label { opacity: 1 !important; }
     .wrap { padding: 16px 14px 60px; }
   }
   .main-area { flex: 1 1 auto; min-width: 0; }
