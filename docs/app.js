@@ -4619,10 +4619,12 @@
     let answer = null;
     let lastErr = null;
     if (groqKey) {
-      try { answer = await askGroq(groqKey, prompt); } catch (e) { lastErr = e; }
+      try { answer = await askGroq(groqKey, prompt); }
+      catch (e) { lastErr = e; console.warn('Groq a échoué, on bascule sur le fournisseur suivant :', e.message); }
     }
     if (!answer && geminiKey) {
-      try { answer = await askGemini(geminiKey, prompt); } catch (e) { lastErr = e; }
+      try { answer = await askGemini(geminiKey, prompt); }
+      catch (e) { lastErr = e; console.warn('Gemini a échoué, on bascule sur le fournisseur suivant :', e.message); }
     }
     if (!answer) {
       const fbKey = fallbackKeyEl.value.trim();
