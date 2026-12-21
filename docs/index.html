@@ -39,30 +39,45 @@
   <div id="globalStatusBar" class="status-bar"></div>
 
   <div id="tabDashboard">
-    <div class="panel">
-      <h2>Bonjour 👋</h2>
-      <div class="hint">Vue d'ensemble de ton activité Souffleur.</div>
-      <div class="stats-row" id="dashboardStatsRow"></div>
-    </div>
-    <div class="dashboard-grid">
-      <div class="panel">
-        <h2>⚡ Accès rapide</h2>
+    <div class="panel dashboard-hero">
+      <div class="dashboard-hero-top">
+        <div>
+          <h2>Bonjour 👋</h2>
+          <div class="hint">Vue d'ensemble de ton activité Souffleur.</div>
+        </div>
         <div class="quick-tiles" id="dashboardQuickActions">
           <button class="quick-tile" id="dashQuickNewMeetingBtn" type="button">
-            <span class="quick-tile-icon">➕</span><span>Nouvelle<br>réunion</span>
+            <span class="quick-tile-icon">➕</span><span>Nouvelle réunion</span>
           </button>
           <button class="quick-tile" id="dashQuickHistoryBtn" type="button">
-            <span class="quick-tile-icon">🗂️</span><span>Voir<br>l'historique</span>
+            <span class="quick-tile-icon">🗂️</span><span>Historique</span>
           </button>
           <button class="quick-tile" id="dashQuickGlossaryBtn" type="button">
             <span class="quick-tile-icon">📚</span><span>Glossaire</span>
           </button>
         </div>
       </div>
+      <div class="stats-row" id="dashboardStatsRow"></div>
+    </div>
+    <div class="dashboard-charts-grid">
       <div class="panel">
         <h2>📈 Usage IA (14 derniers jours)</h2>
         <div id="dashboardApiUsageChart"></div>
       </div>
+      <div class="panel">
+        <h2>🗓️ Réunions (8 dernières semaines)</h2>
+        <div id="dashboardMeetingsPerWeekChart"></div>
+      </div>
+      <div class="panel">
+        <h2>✅ Actions : fait vs en attente</h2>
+        <div id="dashboardActionsChart"></div>
+      </div>
+      <div class="panel">
+        <h2>🗂️ Réunions par type</h2>
+        <div id="dashboardMeetingsByTypeChart"></div>
+      </div>
+    </div>
+    <div class="dashboard-grid">
       <div class="panel dashboard-span-2">
         <h2>🕓 Activité récente</h2>
         <div id="dashboardRecentActivity"></div>

@@ -2905,6 +2905,9 @@
       '</div>'
     ).join('');
     renderApiUsageHistoryChart('dashboardApiUsageChart');
+    renderMeetingsPerWeekChart('dashboardMeetingsPerWeekChart');
+    renderActionsBreakdownChart('dashboardActionsChart');
+    renderMeetingsByTypeChart('dashboardMeetingsByTypeChart');
     const MEETING_TYPE_LABELS = { daijour: 'Daijour', standard: 'Standard', entretien: 'Entretien' };
     const recent = hist.slice(0, 5);
     if (!recent.length) {
@@ -3090,6 +3093,86 @@
     // réduire proportionnellement si le conteneur est trop étroit, jamais
     // agrandir n'importe comment.
     el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + (chartH + 24) + '" width="' + w + '" height="' + (chartH + 24) + '" style="max-width:100%;width:auto;height:auto;display:block;">' + bars + '</svg>' + legend;
+  }
+  // Dashboard "dense / data-driven" (22/12/2026) : 3 mini-graphiques dérivés
+  // uniquement de données déjà présentes dans l'historique (pas de donnée
+  // inventée) — nombre de réunions par semaine, répartition des actions
+  // faites/en attente, répartition par type de réunion. Même esprit visuel
+  // (SVG léger, couleurs des variables CSS) que renderApiUsageHistoryChart.
+  function renderMeetingsPerWeekChart(elId) {
+    const el = $(elId);
+    if (!el) return;
+    const hist = loadHistory();
+    if (!hist.length) { el.innerHTML = '<div class="hint">Aucune réunion enregistrée pour l\'instant.</div>'; return; }
+    const dayMs = 24 * 3600 * 1000, weekMs = 7 * dayMs;
+    const now = Date.now();
+    const WEEKS = 8;
+    const counts = new Array(WEEKS).fill(0);
+    hist.forEach((m) => {
+      const t = new Date(m.date).getTime();
+      const diff = now - t;
+      if (diff < 0) return;
+      const idx = Math.floor(diff / weekMs); // 0 = cette semaine, 1 = la précédente, ...
+      if (idx >= 0 && idx < WEEKS) counts[WEEKS - 1 - idx]++;
+    });
+    const maxCount = Math.max(1, Math.max(...counts));
+    const barW = 24, gap = 10, chartH = 70;
+    const w = WEEKS * (barW + gap) + gap;
+    let bars = '';
+    counts.forEach((c, i) => {
+      const x = gap + i * (barW + gap);
+      const h = Math.max(Math.round((c / maxCount) * (chartH - 14)), c ? 2 : 0);
+      const y = chartH - h;
+      const weekStart = new Date(now - (WEEKS - 1 - i) * weekMs - 6 * dayMs);
+      const label = String(weekStart.getDate()).padStart(2, '0') + '/' + String(weekStart.getMonth() + 1).padStart(2, '0');
+      bars += '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + h + '" rx="3" fill="var(--accent)"></rect>' +
+        (c ? '<text x="' + (x + barW / 2) + '" y="' + (y - 4) + '" text-anchor="middle" font-size="10" fill="var(--text)">' + c + '</text>' : '') +
+        '<text x="' + (x + barW / 2) + '" y="' + (chartH + 12) + '" text-anchor="middle" font-size="9" fill="var(--muted)">' + label + '</text>';
+    });
+    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + (chartH + 22) + '" width="' + w + '" height="' + (chartH + 22) + '" style="max-width:100%;width:auto;height:auto;display:block;">' + bars + '</svg>';
+  }
+  function renderActionsBreakdownChart(elId) {
+    const el = $(elId);
+    if (!el) return;
+    const hist = loadHistory();
+    let done = 0, pending = 0;
+    hist.forEach((m) => (m.actions || []).forEach((a) => { if (a.done) done++; else pending++; }));
+    const total = done + pending;
+    if (!total) { el.innerHTML = '<div class="hint">Aucune action enregistrée pour l\'instant.</div>'; return; }
+    const donePct = Math.round((done / total) * 100);
+    el.innerHTML =
+      '<div style="height:16px;border-radius:999px;overflow:hidden;display:flex;background:var(--input-bg);">' +
+        '<div style="width:' + donePct + '%;background:var(--ok);"></div>' +
+        '<div style="width:' + (100 - donePct) + '%;background:var(--warn);"></div>' +
+      '</div>' +
+      '<div style="display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:var(--muted);">' +
+        '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--ok);margin-right:4px;"></span>' + done + ' terminées</span>' +
+        '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--warn);margin-right:4px;"></span>' + pending + ' en attente</span>' +
+      '</div>';
+  }
+  function renderMeetingsByTypeChart(elId) {
+    const el = $(elId);
+    if (!el) return;
+    const hist = loadHistory();
+    if (!hist.length) { el.innerHTML = '<div class="hint">Aucune réunion enregistrée pour l\'instant.</div>'; return; }
+    const TYPES = [
+      ['daijour', 'Daijour', 'var(--accent)'],
+      ['standard', 'Standard', 'var(--accent-2)'],
+      ['entretien', 'Entretien', 'var(--warn)'],
+    ];
+    const counts = TYPES.map(([key]) => hist.filter((m) => m.type === key).length);
+    const maxCount = Math.max(1, Math.max(...counts));
+    el.innerHTML = TYPES.map(([key, label, color], i) => {
+      const c = counts[i];
+      const pct = Math.max(Math.round((c / maxCount) * 100), c ? 4 : 0);
+      return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;">' +
+        '<div style="width:62px;flex-shrink:0;color:var(--muted);">' + label + '</div>' +
+        '<div style="flex:1;height:12px;border-radius:999px;background:var(--input-bg);overflow:hidden;">' +
+          '<div style="width:' + pct + '%;height:100%;background:' + color + ';"></div>' +
+        '</div>' +
+        '<div style="width:18px;text-align:right;color:var(--text);">' + c + '</div>' +
+      '</div>';
+    }).join('');
   }
   // "Points abordés" / "Questions à poser" : résumé régénéré périodiquement
   // (pas à chaque phrase, pour ne pas multiplier les appels IA) pendant la
