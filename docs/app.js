@@ -3,6 +3,7 @@
   const deepgramKeyEl = $('deepgramKey');
   const groqKeyEl = $('groqKey');
   const geminiKeyEl = $('geminiKey');
+  const cohereKeyEl = $('cohereKey');
   const startChecklistEl = $('startChecklist');
   const fallbackKeyEl = $('fallbackKey');
   const fallbackBaseUrlEl = $('fallbackBaseUrl');
@@ -818,6 +819,7 @@
         deepgramKeyEl.value = cfg.deepgram || '';
         groqKeyEl.value = cfg.groq || '';
         geminiKeyEl.value = cfg.gemini || '';
+        cohereKeyEl.value = cfg.cohere || '';
         fallbackKeyEl.value = cfg.fallbackKey || '';
         fallbackBaseUrlEl.value = cfg.fallbackBaseUrl || '';
         fallbackModelEl.value = cfg.fallbackModel || '';
@@ -880,6 +882,7 @@
         deepgram: deepgramKeyEl.value,
         groq: groqKeyEl.value,
         gemini: geminiKeyEl.value,
+        cohere: cohereKeyEl.value,
         fallbackKey: fallbackKeyEl.value,
         fallbackBaseUrl: fallbackBaseUrlEl.value,
         fallbackModel: fallbackModelEl.value,
@@ -912,7 +915,7 @@
       .join('');
   }
   [deepgramKeyEl, groqKeyEl, geminiKeyEl].forEach((el) => el.addEventListener('input', renderStartChecklist));
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, fallbackKeyEl, fallbackBaseUrlEl, fallbackModelEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, cohereKeyEl, fallbackKeyEl, fallbackBaseUrlEl, fallbackModelEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   contextEl.addEventListener('change', () => {
     const key = currentDiscussionKey();
@@ -2933,8 +2936,8 @@
   function loadApiUsage() {
     try {
       const raw = JSON.parse(localStorage.getItem('souffleur_web_api_usage') || '{}');
-      return raw.date === todayKey() ? raw : { date: todayKey(), groq: 0, gemini: 0, fallback: 0 };
-    } catch (e) { return { date: todayKey(), groq: 0, gemini: 0, fallback: 0 }; }
+      return raw.date === todayKey() ? raw : { date: todayKey(), groq: 0, gemini: 0, cohere: 0, fallback: 0 };
+    } catch (e) { return { date: todayKey(), groq: 0, gemini: 0, cohere: 0, fallback: 0 }; }
   }
   function bumpApiUsage(provider) {
     const u = loadApiUsage();
@@ -2948,7 +2951,7 @@
     // été atteint plus tôt que d'habitude (ex. pic lié à l'indexation RAG
     // quotidienne), plutôt que de le découvrir en pleine réunion.
     const hist = loadApiUsageHistory();
-    hist[u.date] = { groq: u.groq, gemini: u.gemini, fallback: u.fallback };
+    hist[u.date] = { groq: u.groq, gemini: u.gemini, cohere: u.cohere, fallback: u.fallback };
     const dates = Object.keys(hist).sort();
     while (dates.length > 30) { delete hist[dates.shift()]; }
     saveApiUsageHistory(hist);
@@ -2979,13 +2982,13 @@
     // (groq/gemini/fallback par jour) était déjà là mais invisible dans le
     // graphique — un empilement montre d'un coup d'œil, par exemple, une
     // journée surtout en "repli" (clé Gemini absente ou quota épuisé).
-    const PROVIDER_COLORS = { gemini: 'var(--accent)', groq: 'var(--accent-2)', fallback: 'var(--muted)' };
+    const PROVIDER_COLORS = { gemini: 'var(--accent)', groq: 'var(--accent-2)', cohere: 'var(--warn)', fallback: 'var(--muted)' };
     let bars = '';
     dates.forEach((d, i) => {
       const e = hist[d] || {};
       const x = gap + i * (barW + gap);
       let yCursor = chartH;
-      ['fallback', 'groq', 'gemini'].forEach((provider) => {
+      ['fallback', 'cohere', 'groq', 'gemini'].forEach((provider) => {
         const count = e[provider] || 0;
         if (!count) return;
         const h = Math.round((count / maxTotal) * (chartH - 16));
@@ -3000,6 +3003,7 @@
     const legend = '<div style="display:flex;gap:12px;margin-top:4px;font-size:11px;color:var(--muted);">' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--accent);margin-right:4px;"></span>Gemini</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--accent-2);margin-right:4px;"></span>Groq</span>' +
+      '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--warn);margin-right:4px;"></span>Cohere</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--muted);margin-right:4px;"></span>Repli</span>' +
       '</div>';
     el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + (chartH + 24) + '" width="100%" style="max-width:520px;height:auto;">' + bars + '</svg>' + legend;
@@ -4570,6 +4574,34 @@
     });
   }
 
+  // 3ᵉ fournisseur gratuit (après Groq puis Gemini, avant la clé perso) :
+  // Cohere, clé "trial" gratuite (dashboard.cohere.com, pas de carte, 1000
+  // appels/mois, 20/min, usage non commercial — cf. docs.cohere.com/docs/
+  // rate-limits). API v2 Chat, PAS compatible OpenAI (forme de requête et de
+  // réponse différentes), d'où une fonction dédiée plutôt qu'un passage par
+  // askFallback. Implémenté d'après la documentation officielle de Cohere,
+  // jamais testé avec une vraie clé — à vérifier en conditions réelles (voir
+  // la console en cas d'échec, comme pour Groq/Gemini).
+  const COHERE_MODEL = 'command-a-03-2025';
+
+  async function askCohere(key, prompt) {
+    return withRetry(async () => {
+      const res = await fetch('https://api.cohere.com/v2/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+        body: JSON.stringify({
+          model: COHERE_MODEL,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.4,
+        }),
+      });
+      if (!res.ok) throw new Error('Cohere HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+      const data = await res.json();
+      const content = data.message && data.message.content;
+      return Array.isArray(content) ? content.map((c) => c.text || '').join('') : null;
+    });
+  }
+
   // Remonte le vrai message d'erreur renvoyé par l'API (Groq/Gemini
   // décrivent toujours précisément un 400 : clé invalide, modèle inconnu,
   // prompt trop long...) plutôt que de deviner à l'aveugle.
@@ -4611,10 +4643,11 @@
   }
 
   // Essaie Groq puis, en cas d'échec (clé absente ou erreur même après
-  // réessais), bascule sur Gemini — jamais l'inverse d'abandonner sans essayer
-  // le second fournisseur juste parce que le premier a renvoyé une erreur.
-  // Si les DEUX gratuits échouent, et seulement dans ce cas, on tente la clé
-  // perso (3ᵉ fournisseur, optionnelle) renseignée dans les réglages.
+  // réessais), bascule sur Gemini, puis sur Cohere — jamais l'inverse
+  // d'abandonner sans essayer le fournisseur suivant juste parce que le
+  // précédent a renvoyé une erreur. Si les TROIS gratuits échouent, et
+  // seulement dans ce cas, on tente la clé perso (4ᵉ fournisseur,
+  // optionnelle) renseignée dans les réglages.
   async function askAI(groqKey, geminiKey, prompt) {
     let answer = null;
     let lastErr = null;
@@ -4625,6 +4658,13 @@
     if (!answer && geminiKey) {
       try { answer = await askGemini(geminiKey, prompt); }
       catch (e) { lastErr = e; console.warn('Gemini a échoué, on bascule sur le fournisseur suivant :', e.message); }
+    }
+    if (!answer) {
+      const cohereKey = cohereKeyEl.value.trim();
+      if (cohereKey) {
+        try { answer = await askCohere(cohereKey, prompt); }
+        catch (e) { lastErr = e; console.warn('Cohere a échoué, on bascule sur le fournisseur suivant :', e.message); }
+      }
     }
     if (!answer) {
       const fbKey = fallbackKeyEl.value.trim();
@@ -4755,6 +4795,48 @@
     }
   }
 
+  // Même principe pour Cohere (API v2 Chat, stream: true). Format SSE propre
+  // à Cohere (pas celui d'OpenAI) : chaque événement a un champ "type", et le
+  // texte arrive dans les événements "content-delta"
+  // (delta.message.content.text). Comme askCohere, implémenté d'après la
+  // documentation officielle, jamais vérifié avec une vraie clé.
+  async function streamCohere(key, prompt, signal, onDelta) {
+    const res = await fetch('https://api.cohere.com/v2/chat', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+      body: JSON.stringify({
+        model: COHERE_MODEL,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.4,
+        stream: true,
+      }),
+    });
+    if (!res.ok) throw new Error('Cohere HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const line = chunk.replace(/^data:\s*/, '').trim();
+        if (!line) continue;
+        try {
+          const json = JSON.parse(line);
+          if (json.type === 'content-delta') {
+            const delta = json.delta && json.delta.message && json.delta.message.content && json.delta.message.content.text;
+            if (delta) onDelta(delta);
+          }
+        } catch (e) { /* ligne SSE incomplète, ignorée */ }
+      }
+    }
+  }
+
   // Même principe pour Gemini, via son endpoint streamGenerateContent en SSE.
   async function streamGemini(key, prompt, signal, onDelta) {
     const res = await fetch(
@@ -4825,8 +4907,21 @@
       } catch (e) {
         if (e instanceof TypeError) markNetworkIssue();
         if (gotAnyChunk) throw e;
-        // Gemini a aussi échoué avant toute réponse : dernier recours, la
-        // clé perso (3ᵉ fournisseur), si elle est renseignée.
+        // Gemini a aussi échoué avant toute réponse : on tente Cohere.
+      }
+    }
+    const cohereKey = cohereKeyEl.value.trim();
+    if (cohereKey) {
+      bumpApiUsage('cohere');
+      try {
+        await streamCohere(cohereKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
+        if (gotAnyChunk) return;
+        // Pareil : Cohere a répondu vide, on tente le dernier recours.
+      } catch (e) {
+        if (e instanceof TypeError) markNetworkIssue();
+        if (gotAnyChunk) throw e;
+        // Cohere a aussi échoué avant toute réponse : dernier recours, la
+        // clé perso (4ᵉ fournisseur), si elle est renseignée.
       }
     }
     const fbKey = fallbackKeyEl.value.trim();
@@ -5741,7 +5836,7 @@
     if (!globalStatusBarEl) return;
     const hist = loadHistory();
     const pending = hist.reduce((acc, m) => acc + (m.actions || []).filter((a) => !a.done).length, 0);
-    const aiActive = groqKeyEl.value.trim() ? 'Groq' : (geminiKeyEl.value.trim() ? 'Gemini' : (fallbackKeyEl.value.trim() ? '3ᵉ fournisseur' : null));
+    const aiActive = groqKeyEl.value.trim() ? 'Groq' : (geminiKeyEl.value.trim() ? 'Gemini' : (cohereKeyEl.value.trim() ? 'Cohere' : (fallbackKeyEl.value.trim() ? '4ᵉ fournisseur' : null)));
     const chips = [];
     const online = navigator.onLine;
     const recentNetIssue = Date.now() - lastNetworkErrorAt < 60000;
@@ -5752,7 +5847,7 @@
     const usage = loadApiUsage();
     chips.push(
       '<span class="status-chip" title="Nombre de requêtes IA envoyées aujourd\'hui (indicatif, pas un quota exact)">' +
-      '📊 Groq ' + (usage.groq || 0) + ' · Gemini ' + (usage.gemini || 0) + '</span>'
+      '📊 Groq ' + (usage.groq || 0) + ' · Gemini ' + (usage.gemini || 0) + ' · Cohere ' + (usage.cohere || 0) + '</span>'
     );
     chips.push(
       '<span class="status-chip ' + (lfsFileHandle ? 'ok' : '') + '">' +

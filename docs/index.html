@@ -488,10 +488,17 @@
           <input type="password" id="geminiKey" placeholder="AIza..." />
         </div>
       </div>
-      <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini directement.</div>
+      <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini/Cohere directement.</div>
       <div class="row" style="margin-top:10px;">
         <div>
-          <label>Clé API 3ᵉ fournisseur (optionnel, compatible OpenAI)</label>
+          <label>Clé API Cohere (optionnel, 3ᵉ secours gratuit)</label>
+          <input type="password" id="cohereKey" placeholder="..." />
+        </div>
+      </div>
+      <div class="hint">Clé "trial" gratuite sur dashboard.cohere.com (pas de carte bancaire) — 1000 appels/mois, 20/min, usage non commercial (parfait pour un usage perso). Sollicitée seulement si Groq ET Gemini échouent tous les deux, avant la clé perso ci-dessous.</div>
+      <div class="row" style="margin-top:10px;">
+        <div>
+          <label>Clé API 4ᵉ fournisseur (optionnel, compatible OpenAI)</label>
           <input type="password" id="fallbackKey" placeholder="sk-..." />
         </div>
         <div>
@@ -503,7 +510,7 @@
           <input type="text" id="fallbackModel" placeholder="gpt-4o-mini" />
         </div>
       </div>
-      <div class="hint">Utilisée UNIQUEMENT si Groq ET Gemini échouent tous les deux (quotas gratuits épuisés en même temps) — pour ta propre clé perso (OpenAI ou tout service compatible OpenAI). Jamais sollicitée en priorité : elle ne coûte rien tant que Groq/Gemini suffisent.</div>
+      <div class="hint">Utilisée UNIQUEMENT si Groq, Gemini ET Cohere échouent tous les trois (quotas gratuits épuisés en même temps) — pour ta propre clé perso (OpenAI ou tout service compatible OpenAI). Jamais sollicitée en priorité : elle ne coûte rien tant que les 3 gratuits suffisent.</div>
       <div class="row">
         <div>
           <label>Mon prénom (comment on t'appelle en réunion)</label>
