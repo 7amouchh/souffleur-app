@@ -4,6 +4,7 @@
   const groqKeyEl = $('groqKey');
   const geminiKeyEl = $('geminiKey');
   const cohereKeyEl = $('cohereKey');
+  const sambanovaKeyEl = $('sambanovaKey');
   const startChecklistEl = $('startChecklist');
   const fallbackKeyEl = $('fallbackKey');
   const fallbackBaseUrlEl = $('fallbackBaseUrl');
@@ -820,6 +821,7 @@
         groqKeyEl.value = cfg.groq || '';
         geminiKeyEl.value = cfg.gemini || '';
         cohereKeyEl.value = cfg.cohere || '';
+        sambanovaKeyEl.value = cfg.sambanova || '';
         fallbackKeyEl.value = cfg.fallbackKey || '';
         fallbackBaseUrlEl.value = cfg.fallbackBaseUrl || '';
         fallbackModelEl.value = cfg.fallbackModel || '';
@@ -883,6 +885,7 @@
         groq: groqKeyEl.value,
         gemini: geminiKeyEl.value,
         cohere: cohereKeyEl.value,
+        sambanova: sambanovaKeyEl.value,
         fallbackKey: fallbackKeyEl.value,
         fallbackBaseUrl: fallbackBaseUrlEl.value,
         fallbackModel: fallbackModelEl.value,
@@ -915,7 +918,7 @@
       .join('');
   }
   [deepgramKeyEl, groqKeyEl, geminiKeyEl].forEach((el) => el.addEventListener('input', renderStartChecklist));
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, cohereKeyEl, fallbackKeyEl, fallbackBaseUrlEl, fallbackModelEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, cohereKeyEl, sambanovaKeyEl, fallbackKeyEl, fallbackBaseUrlEl, fallbackModelEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   contextEl.addEventListener('change', () => {
     const key = currentDiscussionKey();
@@ -2936,8 +2939,8 @@
   function loadApiUsage() {
     try {
       const raw = JSON.parse(localStorage.getItem('souffleur_web_api_usage') || '{}');
-      return raw.date === todayKey() ? raw : { date: todayKey(), groq: 0, gemini: 0, cohere: 0, fallback: 0 };
-    } catch (e) { return { date: todayKey(), groq: 0, gemini: 0, cohere: 0, fallback: 0 }; }
+      return raw.date === todayKey() ? raw : { date: todayKey(), groq: 0, gemini: 0, cohere: 0, sambanova: 0, fallback: 0 };
+    } catch (e) { return { date: todayKey(), groq: 0, gemini: 0, cohere: 0, sambanova: 0, fallback: 0 }; }
   }
   function bumpApiUsage(provider) {
     const u = loadApiUsage();
@@ -2951,7 +2954,7 @@
     // été atteint plus tôt que d'habitude (ex. pic lié à l'indexation RAG
     // quotidienne), plutôt que de le découvrir en pleine réunion.
     const hist = loadApiUsageHistory();
-    hist[u.date] = { groq: u.groq, gemini: u.gemini, cohere: u.cohere, fallback: u.fallback };
+    hist[u.date] = { groq: u.groq, gemini: u.gemini, cohere: u.cohere, sambanova: u.sambanova, fallback: u.fallback };
     const dates = Object.keys(hist).sort();
     while (dates.length > 30) { delete hist[dates.shift()]; }
     saveApiUsageHistory(hist);
@@ -2968,12 +2971,12 @@
     if (!el) return;
     const hist = loadApiUsageHistory();
     const today = loadApiUsage();
-    hist[today.date] = { groq: today.groq, gemini: today.gemini, fallback: today.fallback }; // toujours inclure aujourd'hui, même sans écriture préalable
+    hist[today.date] = { groq: today.groq, gemini: today.gemini, cohere: today.cohere, sambanova: today.sambanova, fallback: today.fallback }; // toujours inclure aujourd'hui, même sans écriture préalable
     const dates = Object.keys(hist).sort().slice(-14);
     if (!dates.length) { el.innerHTML = '<div class="hint">Aucune requête IA enregistrée pour l\'instant.</div>'; return; }
     const totals = dates.map((d) => {
       const e = hist[d] || {};
-      return (e.groq || 0) + (e.gemini || 0) + (e.fallback || 0);
+      return (e.groq || 0) + (e.gemini || 0) + (e.cohere || 0) + (e.sambanova || 0) + (e.fallback || 0);
     });
     const maxTotal = Math.max(1, Math.max(...totals));
     const barW = 20, gap = 6, chartH = 90;
@@ -2982,13 +2985,13 @@
     // (groq/gemini/fallback par jour) était déjà là mais invisible dans le
     // graphique — un empilement montre d'un coup d'œil, par exemple, une
     // journée surtout en "repli" (clé Gemini absente ou quota épuisé).
-    const PROVIDER_COLORS = { gemini: 'var(--accent)', groq: 'var(--accent-2)', cohere: 'var(--warn)', fallback: 'var(--muted)' };
+    const PROVIDER_COLORS = { gemini: 'var(--accent)', groq: 'var(--accent-2)', cohere: 'var(--warn)', sambanova: '#c77dff', fallback: 'var(--muted)' };
     let bars = '';
     dates.forEach((d, i) => {
       const e = hist[d] || {};
       const x = gap + i * (barW + gap);
       let yCursor = chartH;
-      ['fallback', 'cohere', 'groq', 'gemini'].forEach((provider) => {
+      ['fallback', 'sambanova', 'cohere', 'groq', 'gemini'].forEach((provider) => {
         const count = e[provider] || 0;
         if (!count) return;
         const h = Math.round((count / maxTotal) * (chartH - 16));
@@ -3004,6 +3007,7 @@
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--accent);margin-right:4px;"></span>Gemini</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--accent-2);margin-right:4px;"></span>Groq</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--warn);margin-right:4px;"></span>Cohere</span>' +
+      '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#c77dff;margin-right:4px;"></span>SambaNova</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--muted);margin-right:4px;"></span>Repli</span>' +
       '</div>';
     el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + (chartH + 24) + '" width="100%" style="max-width:520px;height:auto;">' + bars + '</svg>' + legend;
@@ -4602,6 +4606,35 @@
     });
   }
 
+  // 4ᵉ fournisseur gratuit (après Cohere, avant la clé perso) : SambaNova
+  // Cloud. Clé gratuite sur cloud.sambanova.ai, sans carte bancaire tant
+  // qu'aucun moyen de paiement n'est lié au compte (docs.sambanova.ai/docs/
+  // en/models/rate-limits) — mais attention, les infos trouvées en ligne ne
+  // sont pas toutes cohérentes sur ce point (certaines pages parlent d'un
+  // crédit de départ plutôt que d'un palier gratuit permanent) : à vérifier
+  // par Mohamed lui-même avec sa propre clé. Limites assez serrées (de
+  // l'ordre de 20-30 requêtes/minute selon le modèle et les sources). API
+  // compatible OpenAI (même forme que Groq/le fallback perso), d'où la
+  // réutilisation du même schéma de requête/réponse.
+  const SAMBANOVA_MODEL = 'DeepSeek-V3.1';
+
+  async function askSambaNova(key, prompt) {
+    return withRetry(async () => {
+      const res = await fetch('https://api.sambanova.ai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+        body: JSON.stringify({
+          model: SAMBANOVA_MODEL,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.4,
+        }),
+      });
+      if (!res.ok) throw new Error('SambaNova HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+      const data = await res.json();
+      return data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    });
+  }
+
   // Remonte le vrai message d'erreur renvoyé par l'API (Groq/Gemini
   // décrivent toujours précisément un 400 : clé invalide, modèle inconnu,
   // prompt trop long...) plutôt que de deviner à l'aveugle.
@@ -4643,11 +4676,11 @@
   }
 
   // Essaie Groq puis, en cas d'échec (clé absente ou erreur même après
-  // réessais), bascule sur Gemini, puis sur Cohere — jamais l'inverse
-  // d'abandonner sans essayer le fournisseur suivant juste parce que le
-  // précédent a renvoyé une erreur. Si les TROIS gratuits échouent, et
-  // seulement dans ce cas, on tente la clé perso (4ᵉ fournisseur,
-  // optionnelle) renseignée dans les réglages.
+  // réessais), bascule sur Gemini, puis sur Cohere, puis sur SambaNova —
+  // jamais l'inverse d'abandonner sans essayer le fournisseur suivant juste
+  // parce que le précédent a renvoyé une erreur. Si les QUATRE gratuits
+  // échouent, et seulement dans ce cas, on tente la clé perso (5ᵉ
+  // fournisseur, optionnelle) renseignée dans les réglages.
   async function askAI(groqKey, geminiKey, prompt) {
     let answer = null;
     let lastErr = null;
@@ -4664,6 +4697,13 @@
       if (cohereKey) {
         try { answer = await askCohere(cohereKey, prompt); }
         catch (e) { lastErr = e; console.warn('Cohere a échoué, on bascule sur le fournisseur suivant :', e.message); }
+      }
+    }
+    if (!answer) {
+      const sambanovaKey = sambanovaKeyEl.value.trim();
+      if (sambanovaKey) {
+        try { answer = await askSambaNova(sambanovaKey, prompt); }
+        catch (e) { lastErr = e; console.warn('SambaNova a échoué, on bascule sur le fournisseur suivant :', e.message); }
       }
     }
     if (!answer) {
@@ -4837,6 +4877,43 @@
     }
   }
 
+  // Même logique de streaming SSE que streamGroq (format OpenAI identique) —
+  // SambaNova est compatible OpenAI.
+  async function streamSambaNova(key, prompt, signal, onDelta) {
+    const res = await fetch('https://api.sambanova.ai/v1/chat/completions', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+      body: JSON.stringify({
+        model: SAMBANOVA_MODEL,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.4,
+        stream: true,
+      }),
+    });
+    if (!res.ok) throw new Error('SambaNova HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const line = chunk.replace(/^data:\s*/, '').trim();
+        if (!line || line === '[DONE]') continue;
+        try {
+          const json = JSON.parse(line);
+          const delta = json.choices && json.choices[0] && json.choices[0].delta && json.choices[0].delta.content;
+          if (delta) onDelta(delta);
+        } catch (e) { /* ligne SSE incomplète, ignorée */ }
+      }
+    }
+  }
+
   // Même principe pour Gemini, via son endpoint streamGenerateContent en SSE.
   async function streamGemini(key, prompt, signal, onDelta) {
     const res = await fetch(
@@ -4920,8 +4997,21 @@
       } catch (e) {
         if (e instanceof TypeError) markNetworkIssue();
         if (gotAnyChunk) throw e;
-        // Cohere a aussi échoué avant toute réponse : dernier recours, la
-        // clé perso (4ᵉ fournisseur), si elle est renseignée.
+        // Cohere a aussi échoué avant toute réponse : on tente SambaNova.
+      }
+    }
+    const sambanovaKey = sambanovaKeyEl.value.trim();
+    if (sambanovaKey) {
+      bumpApiUsage('sambanova');
+      try {
+        await streamSambaNova(sambanovaKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
+        if (gotAnyChunk) return;
+        // Pareil : SambaNova a répondu vide, on tente le dernier recours.
+      } catch (e) {
+        if (e instanceof TypeError) markNetworkIssue();
+        if (gotAnyChunk) throw e;
+        // SambaNova a aussi échoué avant toute réponse : dernier recours, la
+        // clé perso (5ᵉ fournisseur), si elle est renseignée.
       }
     }
     const fbKey = fallbackKeyEl.value.trim();
@@ -5836,7 +5926,7 @@
     if (!globalStatusBarEl) return;
     const hist = loadHistory();
     const pending = hist.reduce((acc, m) => acc + (m.actions || []).filter((a) => !a.done).length, 0);
-    const aiActive = groqKeyEl.value.trim() ? 'Groq' : (geminiKeyEl.value.trim() ? 'Gemini' : (cohereKeyEl.value.trim() ? 'Cohere' : (fallbackKeyEl.value.trim() ? '4ᵉ fournisseur' : null)));
+    const aiActive = groqKeyEl.value.trim() ? 'Groq' : (geminiKeyEl.value.trim() ? 'Gemini' : (cohereKeyEl.value.trim() ? 'Cohere' : (sambanovaKeyEl.value.trim() ? 'SambaNova' : (fallbackKeyEl.value.trim() ? '5ᵉ fournisseur' : null))));
     const chips = [];
     const online = navigator.onLine;
     const recentNetIssue = Date.now() - lastNetworkErrorAt < 60000;
@@ -5847,7 +5937,7 @@
     const usage = loadApiUsage();
     chips.push(
       '<span class="status-chip" title="Nombre de requêtes IA envoyées aujourd\'hui (indicatif, pas un quota exact)">' +
-      '📊 Groq ' + (usage.groq || 0) + ' · Gemini ' + (usage.gemini || 0) + ' · Cohere ' + (usage.cohere || 0) + '</span>'
+      '📊 Groq ' + (usage.groq || 0) + ' · Gemini ' + (usage.gemini || 0) + ' · Cohere ' + (usage.cohere || 0) + ' · SambaNova ' + (usage.sambanova || 0) + '</span>'
     );
     chips.push(
       '<span class="status-chip ' + (lfsFileHandle ? 'ok' : '') + '">' +
