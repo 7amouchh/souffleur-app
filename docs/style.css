@@ -617,6 +617,11 @@
   .top-row { display: flex; justify-content: space-between; align-items: flex-start; }
   #themeToggleBtn { white-space: nowrap; }
   .stats-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .dashboard-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+  .dashboard-grid .dashboard-span-2 { grid-column: 1 / -1; }
+  @media (max-width: 900px) { .dashboard-grid { grid-template-columns: 1fr; } }
+  #dashboardRecentActivity .action-row { align-items: center; }
+  #dashboardRecentActivity .meta { font-size: 12px; color: var(--muted); }
   .stat-tile {
     background: var(--input-bg); border: 1px solid var(--border); border-radius: 10px;
     padding: 10px 16px; min-width: 110px;

@@ -8,6 +8,13 @@ const injectScript = `
   window.__TEST__ = { done: false };
   (async () => {
     try {
+      // Depuis l'ajout du Dashboard (21/12/2026) comme page d'accueil par
+      // défaut, l'onglet Réunion (et donc l'écran live qu'il contient) n'est
+      // plus visible tant qu'on n'a pas cliqué dessus : sans ce clic, les
+      // boutons de l'écran live ont un offsetParent null (ancêtre caché) et
+      // les raccourcis clavier, qui vérifient la visibilité réelle du
+      // bouton avant de cliquer dessus, resteraient silencieusement inactifs.
+      tabMeetingBtn.click();
       revealedLive = true;
       setupView.classList.add('hidden');
       liveView.classList.remove('hidden');

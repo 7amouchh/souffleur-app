@@ -16,7 +16,8 @@
       <input type="text" id="globalSearchInput" placeholder="🔍 Rechercher partout..." autocomplete="off" />
       <div id="globalSearchResults" class="hidden"></div>
     </div>
-    <button id="tabMeetingBtn" class="sidebar-link active">📡 Réunion</button>
+    <button id="tabDashboardBtn" class="sidebar-link active">🏠 Dashboard</button>
+    <button id="tabMeetingBtn" class="sidebar-link">📡 Réunion</button>
     <button id="tabHistoryBtn" class="sidebar-link">🗂️ Historique</button>
     <button id="tabSettingsBtn" class="sidebar-link">⚙️ Réglages</button>
     <div class="sidebar-subnav">
@@ -37,7 +38,33 @@
   <div class="sub" style="margin-top:0;">Capture l'audio système de ce PC (partage d'écran) + ton micro sur 2 canaux séparés, transcrit en direct. Rien à installer.</div>
   <div id="globalStatusBar" class="status-bar"></div>
 
-  <div id="tabMeeting">
+  <div id="tabDashboard">
+    <div class="panel">
+      <h2>Bonjour 👋</h2>
+      <div class="hint">Vue d'ensemble de ton activité Souffleur.</div>
+      <div class="stats-row" id="dashboardStatsRow"></div>
+    </div>
+    <div class="dashboard-grid">
+      <div class="panel">
+        <h2>⚡ Accès rapide</h2>
+        <div class="controls" style="flex-wrap:wrap;">
+          <button id="dashQuickNewMeetingBtn" type="button">➕ Nouvelle réunion</button>
+          <button class="secondary" id="dashQuickHistoryBtn" type="button">🗂️ Voir l'historique</button>
+          <button class="secondary" id="dashQuickGlossaryBtn" type="button">📚 Glossaire</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>📈 Usage IA (14 derniers jours)</h2>
+        <div id="dashboardApiUsageChart"></div>
+      </div>
+      <div class="panel dashboard-span-2">
+        <h2>🕓 Activité récente</h2>
+        <div id="dashboardRecentActivity"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tabMeeting" class="hidden">
     <!-- ===== SETUP WIZARD (écrans séparés, comme le mobile) ===== -->
     <div id="setupView">
       <div class="setup-grid">

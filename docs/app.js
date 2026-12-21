@@ -122,12 +122,19 @@
   const actionsListEl = $('actionsList');
   const newActionInput = $('newActionInput');
   const addActionBtn = $('addActionBtn');
+  const tabDashboardBtn = $('tabDashboardBtn');
   const tabMeetingBtn = $('tabMeetingBtn');
   const tabHistoryBtn = $('tabHistoryBtn');
   const tabSettingsBtn = $('tabSettingsBtn');
+  const tabDashboard = $('tabDashboard');
   const tabMeeting = $('tabMeeting');
   const tabHistory = $('tabHistory');
   const tabSettings = $('tabSettings');
+  const dashboardStatsRowEl = $('dashboardStatsRow');
+  const dashboardRecentActivityEl = $('dashboardRecentActivity');
+  const dashQuickNewMeetingBtn = $('dashQuickNewMeetingBtn');
+  const dashQuickHistoryBtn = $('dashQuickHistoryBtn');
+  const dashQuickGlossaryBtn = $('dashQuickGlossaryBtn');
   const historyListEl = $('historyList');
   const historyStatsEl = $('historyStats');
   const historyFilterDiscussionEl = $('historyFilterDiscussion');
@@ -2860,15 +2867,79 @@
   }
 
   // ---------------- Tabs ----------------
-  const TAB_BUTTONS = [tabMeetingBtn, tabHistoryBtn, tabSettingsBtn];
-  const TAB_PANELS = [tabMeeting, tabHistory, tabSettings];
+  const TAB_BUTTONS = [tabDashboardBtn, tabMeetingBtn, tabHistoryBtn, tabSettingsBtn];
+  const TAB_PANELS = [tabDashboard, tabMeeting, tabHistory, tabSettings];
   function showTab(activeBtn, activePanel) {
     TAB_BUTTONS.forEach((b) => b.classList.toggle('active', b === activeBtn));
     TAB_PANELS.forEach((p) => p.classList.toggle('hidden', p !== activePanel));
   }
+  tabDashboardBtn.addEventListener('click', () => { showTab(tabDashboardBtn, tabDashboard); renderDashboardHome(); });
   tabMeetingBtn.addEventListener('click', () => showTab(tabMeetingBtn, tabMeeting));
   tabHistoryBtn.addEventListener('click', () => { showTab(tabHistoryBtn, tabHistory); renderHistory(); });
   tabSettingsBtn.addEventListener('click', () => showTab(tabSettingsBtn, tabSettings));
+
+  // ---------------- Dashboard (page d'accueil) ----------------
+  // Vue d'ensemble : mêmes stats que l'historique (réunions, actions en
+  // attente) + glossaire + usage IA du jour + le graphique d'usage (14
+  // derniers jours, déjà utilisé dans Réglages > Essentiel) + les 5
+  // dernières réunions avec un accès direct à leur détail dans l'historique.
+  function renderDashboardHome() {
+    const hist = loadHistory();
+    const now = Date.now();
+    const weekMs = 7 * 24 * 3600 * 1000;
+    const thisWeek = hist.filter((m) => now - new Date(m.date).getTime() < weekMs).length;
+    const pendingActions = hist.reduce((acc, m) => acc + (m.actions || []).filter((a) => !a.done).length, 0);
+    const todayUsage = loadApiUsage();
+    const todayTotal = (todayUsage.groq || 0) + (todayUsage.gemini || 0) + (todayUsage.cohere || 0) + (todayUsage.sambanova || 0) + (todayUsage.fallback || 0);
+    const tiles = [
+      [hist.length, 'réunions au total'],
+      [thisWeek, 'cette semaine'],
+      [pendingActions, 'actions en attente'],
+      [glossary.length, 'termes au glossaire'],
+      [todayTotal, "appels IA aujourd'hui"],
+    ];
+    dashboardStatsRowEl.innerHTML = tiles.map(([n, l]) =>
+      '<div class="stat-tile"><div class="n">' + n + '</div><div class="l">' + l + '</div></div>'
+    ).join('');
+    renderApiUsageHistoryChart('dashboardApiUsageChart');
+    const MEETING_TYPE_LABELS = { daijour: 'Daijour', standard: 'Standard', entretien: 'Entretien' };
+    const recent = hist.slice(0, 5);
+    if (!recent.length) {
+      dashboardRecentActivityEl.innerHTML = '<div class="hint">Aucune réunion enregistrée pour l\'instant.</div>';
+      return;
+    }
+    dashboardRecentActivityEl.innerHTML = '';
+    recent.forEach((m) => {
+      const d = new Date(m.date);
+      const row = document.createElement('div');
+      row.className = 'action-row';
+      const label = document.createElement('div');
+      label.style.flex = '1';
+      label.innerHTML = '<b>' + escapeHtml(m.topic) + '</b> <span class="hint">(' + (MEETING_TYPE_LABELS[m.type] || m.type) + ')</span>' +
+        '<div class="meta">' + d.toLocaleString('fr-FR') + '</div>';
+      const viewBtn = document.createElement('button');
+      viewBtn.className = 'secondary small';
+      viewBtn.textContent = 'Voir';
+      viewBtn.addEventListener('click', () => {
+        tabHistoryBtn.click(); // bascule sur Historique + déclenche renderHistory()
+        setTimeout(() => {
+          const match = historyListEl.querySelector('[data-meeting-id="' + CSS.escape(m.id) + '"]');
+          if (!match) return;
+          match.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const detailEl = match.querySelector('.hist-detail');
+          if (detailEl) detailEl.classList.remove('hidden');
+        }, 50);
+      });
+      row.appendChild(label); row.appendChild(viewBtn);
+      dashboardRecentActivityEl.appendChild(row);
+    });
+  }
+  dashQuickNewMeetingBtn.addEventListener('click', () => tabMeetingBtn.click());
+  dashQuickHistoryBtn.addEventListener('click', () => tabHistoryBtn.click());
+  dashQuickGlossaryBtn.addEventListener('click', () => {
+    tabSettingsBtn.click();
+    setSettingsCat('connaissances');
+  });
 
   function setStatus(msg, kind) {
     statusEl.textContent = msg;
@@ -2959,8 +3030,8 @@
   function saveApiUsageHistory(hist) {
     try { localStorage.setItem('souffleur_web_api_usage_history', JSON.stringify(hist)); } catch (e) {}
   }
-  function renderApiUsageHistoryChart() {
-    const el = $('apiUsageHistoryChart');
+  function renderApiUsageHistoryChart(elId) {
+    const el = $(elId || 'apiUsageHistoryChart');
     if (!el) return;
     const hist = loadApiUsageHistory();
     const today = loadApiUsage();
@@ -6458,6 +6529,7 @@
   mergeDaijourDiscussions(SEED_DAIJOUR_DISCUSSIONS);
   mergeGlossary(SEED_GLOSSARY);
   renderStartChecklist();
+  renderDashboardHome();
   showStep();
   initLocalFileSync();
   window.addEventListener('online', renderGlobalStatusBar);
