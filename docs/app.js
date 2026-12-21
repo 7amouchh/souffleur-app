@@ -6104,7 +6104,7 @@
     if (glossMatches.length) {
       html += '<div class="res-group">Glossaire</div>';
       glossMatches.forEach(({ g, excerpt }) => {
-        html += '<button type="button" class="res-item" data-kind="gloss">' +
+        html += '<button type="button" class="res-item" data-kind="gloss" data-term="' + escapeHtml(g.term) + '">' +
           '<div class="res-item-title">' + highlightTerm(escapeHtml(g.term), q) + '</div>' +
           (excerpt ? '<div class="res-item-excerpt">' + highlightTerm(escapeHtml(excerpt), q) + '</div>' : '') +
           '</button>';
@@ -6141,9 +6141,15 @@
     });
     globalSearchResultsEl.querySelectorAll('[data-kind="gloss"]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const term = btn.dataset.term || '';
         tabSettingsBtn.click();
+        setSettingsCat('connaissances'); // sinon le panneau Glossaire reste caché (mauvaise catégorie active) et le scroll ne montre rien
         globalSearchResultsEl.classList.add('hidden');
         globalSearchInput.value = '';
+        if (glossaryFilterEl) {
+          glossaryFilterEl.value = term;
+          renderGlossary();
+        }
         setTimeout(() => glossaryListEl.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
       });
     });
