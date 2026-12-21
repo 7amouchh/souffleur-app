@@ -2980,7 +2980,14 @@
     });
     const maxTotal = Math.max(1, Math.max(...totals));
     const barW = 20, gap = 6, chartH = 90;
-    const w = dates.length * (barW + gap) + gap;
+    // Au moins 7 emplacements de large même s'il y a peu de jours de données
+    // (ex. le tout premier jour d'usage) : sans ce plancher, un unique jour
+    // donnait un viewBox minuscule (~32px) qu'un <svg width="100%"
+    // style="height:auto"> étirait alors à une hauteur démesurée (le ratio du
+    // viewBox est préservé, donc un viewBox très étroit + une largeur forcée
+    // à 100% du conteneur = une hauteur qui explose, illisible).
+    const slots = Math.max(dates.length, 7);
+    const w = slots * (barW + gap) + gap;
     // Barres empilées par fournisseur plutôt qu'un total unique : la donnée
     // (groq/gemini/fallback par jour) était déjà là mais invisible dans le
     // graphique — un empilement montre d'un coup d'œil, par exemple, une
@@ -3010,7 +3017,12 @@
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#c77dff;margin-right:4px;"></span>SambaNova</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--muted);margin-right:4px;"></span>Repli</span>' +
       '</div>';
-    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + (chartH + 24) + '" width="100%" style="max-width:520px;height:auto;">' + bars + '</svg>' + legend;
+    // width/height correspondent exactement au viewBox (plus de "100%" qui
+    // forçait un étirement disproportionné) : la taille réelle à l'écran est
+    // gérée par le CSS (max-width + height:auto), qui ne fait alors que
+    // réduire proportionnellement si le conteneur est trop étroit, jamais
+    // agrandir n'importe comment.
+    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + (chartH + 24) + '" width="' + w + '" height="' + (chartH + 24) + '" style="max-width:100%;width:auto;height:auto;display:block;">' + bars + '</svg>' + legend;
   }
   // "Points abordés" / "Questions à poser" : résumé régénéré périodiquement
   // (pas à chaque phrase, pour ne pas multiplier les appels IA) pendant la
