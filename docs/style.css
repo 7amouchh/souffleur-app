@@ -606,6 +606,14 @@
   .hidden { display: none !important; }
   .action-row { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
   .action-row input[type=text] { flex: 1; }
+  .scroll-list {
+    max-height: 360px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm, 6px);
+    padding: 8px;
+  }
+  .scroll-list .action-row:last-child { margin-bottom: 0; }
   .top-row { display: flex; justify-content: space-between; align-items: flex-start; }
   #themeToggleBtn { white-space: nowrap; }
   .stats-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }

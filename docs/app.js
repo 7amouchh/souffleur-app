@@ -158,6 +158,8 @@
   const glossaryCandidatesEl = $('glossaryCandidates');
   const copyForClaudeBtn = $('copyForClaudeBtn');
   const glossaryListEl = $('glossaryList');
+  const glossaryFilterEl = $('glossaryFilter');
+  const glossaryCountEl = $('glossaryCount');
   const newGlossaryTerm = $('newGlossaryTerm');
   const newGlossaryDef = $('newGlossaryDef');
   const addGlossaryBtn = $('addGlossaryBtn');
@@ -1383,7 +1385,11 @@
   }
   function renderGlossary() {
     glossaryListEl.innerHTML = '';
+    const filter = (glossaryFilterEl ? glossaryFilterEl.value : '').trim().toLowerCase();
+    let shown = 0;
     glossary.forEach((g, i) => {
+      if (filter && !(g.term.toLowerCase().includes(filter) || (g.def || '').toLowerCase().includes(filter))) return;
+      shown++;
       const row = document.createElement('div');
       row.className = 'action-row';
       const label = document.createElement('div');
@@ -1396,8 +1402,14 @@
       row.appendChild(label); row.appendChild(del);
       glossaryListEl.appendChild(row);
     });
+    if (glossaryCountEl) {
+      glossaryCountEl.textContent = filter
+        ? shown + ' / ' + glossary.length + ' termes (filtré)'
+        : glossary.length + ' terme' + (glossary.length > 1 ? 's' : '');
+    }
     renderDashboardGlossary();
   }
+  if (glossaryFilterEl) glossaryFilterEl.addEventListener('input', renderGlossary);
   addGlossaryBtn.addEventListener('click', () => {
     const term = newGlossaryTerm.value.trim();
     if (!term) return;
