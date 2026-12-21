@@ -1451,8 +1451,17 @@
   // (ex. erreur Groq "Request too large" / 413 si la base de connaissance
   // ou les notes sont trop longues).
   let driveKbText = ''; // récupéré en mémoire seulement (pas persisté dans localStorage)
+  // base-connaissance-daijour.md : contrairement aux autres fichiers Drive
+  // (soumis au budget partagé KB_CHAR_BUDGET de performDriveSync()), ce
+  // fichier est TOUJOURS inclus en entier dans le contexte envoyé à l'IA
+  // (demande explicite de Mohamed du 21/12 : faciliter la réponse du
+  // souffleur), en plus de rester indexé en RAG comme les autres fichiers.
+  let driveKbAlwaysText = '';
+  const KB_ALWAYS_FULL_FILE = 'base-connaissance-daijour.md';
   const CTX_PART_BUDGET = 4000; // par morceau
   const RAG_CTX_BUDGET = 16000; // bloc RAG : déjà une sélection de passages pertinents (pas un texte brut), inutile de le retronquer à 4000
+  const GLOSSARY_CTX_BUDGET = 40000; // glossaire personnel : toujours inclus en entier (même demande), jamais tronqué à 4000 en pratique
+  const KB_ALWAYS_CTX_BUDGET = 30000; // idem pour base-connaissance-daijour.md
   function capText(text, max) {
     return text.length > max ? text.slice(0, max) + '\n[...tronqué, trop long...]' : text;
   }
@@ -1550,8 +1559,16 @@
     const ctx = contextEl.value.trim();
     if (ctx) parts.push(capText(ctx, CTX_PART_BUDGET));
     if (meetingType === 'daijour') {
-      if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + capText(glossaryToText(glossary), CTX_PART_BUDGET));
+      // Glossaire perso : toujours inclus EN ENTIER (budget large dédié,
+      // pas le budget générique de 4000) — demande de Mohamed du 21/12 pour
+      // faciliter la réponse du souffleur, même avec un gros glossaire.
+      if (glossary.length) parts.push('Glossaire / termes à connaître :\n' + capText(glossaryToText(glossary), GLOSSARY_CTX_BUDGET));
       if (customKb.trim()) parts.push('Base de connaissance :\n' + capText(customKb.trim(), CTX_PART_BUDGET));
+      // base-connaissance-daijour.md : toujours inclus EN ENTIER lui aussi
+      // (même demande), indépendamment du RAG/driveKbText ci-dessous.
+      if (driveKbAlwaysText.trim()) {
+        parts.push('Base de connaissance DAIJOUR (document complet, toujours inclus) :\n' + capText(driveKbAlwaysText.trim(), KB_ALWAYS_CTX_BUDGET));
+      }
       // RAG : si un index sémantique existe, on ne garde que les passages
       // les plus pertinents pour ragQueryText (toute la base Drive, sans
       // coupe) ; sinon (pas d'index, pas de requête, ou échec de la
@@ -1576,6 +1593,7 @@
       const parts = [];
       if (customKb.trim()) parts.push(customKb.trim());
       if (driveKbText.trim()) parts.push(driveKbText.trim());
+      if (driveKbAlwaysText.trim()) parts.push('## Base de connaissance DAIJOUR\n\n' + driveKbAlwaysText.trim());
       if (glossary.length) parts.push('## Glossaire personnel\n\n' + glossaryToText(glossary));
       return parts.join('\n\n');
     }
@@ -1962,6 +1980,7 @@
       let kbChars = 0;
       let driveGlossary = [];
       let skipped = 0;
+      let newDriveAlwaysText = '';
       fresh.concat(base).forEach((f) => {
         const path = (f.path || '').split('/').pop();
         if (path === GLOSSARY_DRIVE_FILE) {
@@ -1971,12 +1990,20 @@
             (f.text || '').split(',').map((t) => t.trim()).filter(Boolean).map((t) => ({ term: t, def: '' }))
           );
         } else if ((f.text || '').trim()) {
+          // base-connaissance-daijour.md est capturé en entier ICI, à part,
+          // AVANT le contrôle de budget ci-dessous : il ne doit jamais être
+          // sauté/tronqué même si d'autres fichiers (comptes-rendus...) ont
+          // déjà rempli le budget partagé KB_CHAR_BUDGET. Il reste par
+          // ailleurs traité normalement ci-dessous (donc toujours aussi
+          // dans driveKbText/RAG comme n'importe quel autre fichier).
+          if (path === KB_ALWAYS_FULL_FILE) newDriveAlwaysText = f.text;
           if (kbChars >= KB_CHAR_BUDGET) { skipped++; return; }
           const part = '## ' + f.path + (f.modified ? ' (modifié le ' + f.modified + ')' : '') + '\n' + f.text;
           kbParts.push(part);
           kbChars += part.length;
         }
       });
+      driveKbAlwaysText = newDriveAlwaysText;
       // Fusionne : un terme déjà présent localement garde sa définition
       // locale SAUF si elle est vide, auquel cas on la complète avec celle
       // venue de Drive (on n'écrase jamais une définition non vide déjà
