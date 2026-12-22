@@ -1,0 +1,203 @@
+// Souffleur de réunion — passerelle Google Drive (Apps Script)
+// Renvoie à l'app la base du soufflleur (dossier Daijour/Base)
+// + tout ce qui a été modifié depuis dans Discussions, Audits et Documents.
+// + gère maintenant les discussions "Standard" (hors Daijour) : lister les
+// dossiers existants, en créer un nouveau, lire/écrire/supprimer son contenu.
+// Accès protégé par un token secret : ne pas partager le lien.
+
+const TOKEN = 'qLl7wHm_qnqUSgDvt3Ff2jTA8-bx3ev8';
+const ROOT_ID = '1Q9L3VhCbgXiDdsutQYk3ltt3b516WWbW'; // dossier Daijour
+const REUNIONS_ID = '1KJhtzIeXzb1iMPwRLh6NmJvUsJotaFSV'; // dossier Daijour/Réunions
+const STANDARD_ROOT_ID = '1tX_w57yRmq2MPIqgQy5hb18fwbzjPOO7'; // dossier Standard (hors Daijour)
+
+function doGet(e) {
+  if (!e || !e.parameter || e.parameter.token !== TOKEN) {
+    return json_({ error: 'forbidden' });
+  }
+  const mode = e.parameter.mode;
+
+  if (mode === 'write') {
+    return writeChunk_(e.parameter);
+  }
+
+  // ---- Discussions "Standard" (hors Daijour) ----
+  if (mode === 'list_standard') {
+    return json_({ folders: listSubfolderNames_(STANDARD_ROOT_ID) });
+  }
+  if (mode === 'create_standard') {
+    const name = String(e.parameter.name || '').trim();
+    if (!name) return json_({ error: 'bad request' });
+    const folder = getOrCreateSubfolder_(STANDARD_ROOT_ID, name);
+    return json_({ ok: true, id: folder.getId(), name: name });
+  }
+  if (mode === 'read_standard') {
+    const name = String(e.parameter.name || '').trim();
+    if (!name) return json_({ error: 'bad request' });
+    const parent = DriveApp.getFolderById(STANDARD_ROOT_ID);
+    const existing = parent.getFoldersByName(name);
+    if (!existing.hasNext()) return json_({ files: [] });
+    const folder = existing.next();
+    const all = [];
+    walk_(folder, name, all);
+    const files = all.map(function (f) {
+      return { path: f.path, modified: new Date(f.updated).toISOString(),
+        text: read_(f.file) };
+    });
+    return json_({ files: files });
+  }
+  if (mode === 'delete_standard') {
+    const name = String(e.parameter.name || '').trim();
+    if (!name) return json_({ error: 'bad request' });
+    const parent = DriveApp.getFolderById(STANDARD_ROOT_ID);
+    const existing = parent.getFoldersByName(name);
+    if (!existing.hasNext()) return json_({ ok: true, deleted: false }); // déjà absent
+    existing.next().setTrashed(true); // corbeille Drive (récupérable), pas une suppression définitive
+    return json_({ ok: true, deleted: true, name: name });
+  }
+
+  // ---- Comportement existant : base de connaissance Daijour ----
+  const root = DriveApp.getFolderById(ROOT_ID);
+  const all = [];
+  walk_(root, '', all);
+
+  const base = all.filter(function (f) {
+    return f.folder === 'Base' && f.name.indexOf('base-souffleur') === 0;
+  });
+  let baseTime = 0;
+  base.forEach(function (f) { baseTime = Math.max(baseTime, f.updated); });
+
+  const fresh = all.filter(function (f) {
+    return f.folder.indexOf('Base') !== 0 && f.updated > baseTime;
+  });
+
+  const pick = function (list) {
+    return list.map(function (f) {
+      return { path: f.path, modified: new Date(f.updated).toISOString(),
+        text: read_(f.file) };
+    });
+  };
+  return json_({
+    now: new Date().toISOString(),
+    baseUpdated: baseTime ? new Date(baseTime).toISOString() : null,
+    base: pick(base),
+    fresh: pick(fresh),
+  });
+}
+
+function doPost(e) {
+  let body = {};
+  try {
+    body = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return json_({ error: 'bad request' });
+  }
+  if (body.token !== TOKEN) return json_({ error: 'forbidden' });
+  const name = String(body.name || '').replace(/[\\/:*?"<>|]/g, '-').slice(0, 150);
+  if (!name || typeof body.text !== 'string') return json_({ error: 'bad request' });
+  const folder = DriveApp.getFolderById(REUNIONS_ID);
+  const existing = folder.getFilesByName(name);
+  let file;
+  if (existing.hasNext()) {
+    file = existing.next();
+    file.setContent(body.text);
+  } else {
+    file = folder.createFile(name, body.text, 'text/markdown');
+  }
+  return json_({ ok: true, id: file.getId(), name: name });
+}
+
+function writeChunk_(p) {
+  const name = String(p.name || '').replace(/[\\/:*?"<>|]/g, '-').slice(0, 150);
+  const text = String(p.text || '');
+  const part = parseInt(p.part || '0', 10) || 0;
+  if (!name) return json_({ error: 'bad request' });
+
+  let folder;
+  if (p.folder === 'daijour') {
+    folder = DriveApp.getFolderById(ROOT_ID);
+  } else if (p.folder === 'standard') {
+    const discussion = String(p.discussion || '').trim();
+    if (!discussion) return json_({ error: 'bad request: discussion manquante' });
+    folder = getOrCreateSubfolder_(STANDARD_ROOT_ID, discussion);
+  } else {
+    folder = DriveApp.getFolderById(REUNIONS_ID);
+  }
+
+  const existing = folder.getFilesByName(name);
+  let file;
+  if (part === 0) {
+    if (existing.hasNext()) {
+      file = existing.next();
+      file.setContent(text);
+    } else {
+      file = folder.createFile(name, text, 'text/markdown');
+    }
+  } else if (existing.hasNext()) {
+    file = existing.next();
+    file.setContent(file.getBlob().getDataAsString('UTF-8') + text);
+  } else {
+    file = folder.createFile(name, text, 'text/markdown');
+  }
+  return json_({ ok: true, id: file.getId(), name: name, part: part });
+}
+
+function listSubfolderNames_(parentId) {
+  const parent = DriveApp.getFolderById(parentId);
+  const subs = parent.getFolders();
+  const names = [];
+  while (subs.hasNext()) names.push(subs.next().getName());
+  return names.sort();
+}
+
+function getOrCreateSubfolder_(parentId, name) {
+  const parent = DriveApp.getFolderById(parentId);
+  const existing = parent.getFoldersByName(name);
+  if (existing.hasNext()) return existing.next();
+  return parent.createFolder(name);
+}
+
+function testAuth() {
+  const folder = DriveApp.getFolderById(REUNIONS_ID);
+  Logger.log('Réunions accessible, nom : ' + folder.getName());
+  const f = folder.createFile('test-autorisation.md', 'ok', 'text/markdown');
+  Logger.log('Écriture OK : ' + f.getId());
+  const std = DriveApp.getFolderById(STANDARD_ROOT_ID);
+  Logger.log('Standard accessible, nom : ' + std.getName());
+}
+
+function walk_(folder, path, out) {
+  const files = folder.getFiles();
+  while (files.hasNext()) {
+    const f = files.next();
+    out.push({
+      file: f,
+      name: f.getName(),
+      folder: path,
+      path: (path ? path + '/' : '') + f.getName(),
+      updated: f.getLastUpdated().getTime(),
+    });
+  }
+  const subs = folder.getFolders();
+  while (subs.hasNext()) {
+    const s = subs.next();
+    walk_(s, path ? path + '/' + s.getName() : s.getName(), out);
+  }
+}
+
+function read_(f) {
+  try {
+    const type = f.getMimeType();
+    if (type === MimeType.GOOGLE_DOCS) {
+      return DocumentApp.openById(f.getId()).getBody().getText();
+    }
+    if (type.indexOf('text/') === 0 || /\.(md|txt|csv|json)$/i.test(f.getName())) {
+      return f.getBlob().getDataAsString('UTF-8');
+    }
+  } catch (err) {}
+  return '';
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o))
+    .setMimeType(ContentService.MimeType.JSON);
+}

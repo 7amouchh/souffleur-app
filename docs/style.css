@@ -745,6 +745,7 @@
   .status-chip.clickable { cursor: pointer; }
   .status-chip.ok { color: #22c55e; }
   .status-chip.warn { color: #f59e0b; }
+  .status-chip.err { color: #ef4444; }
 
   /* Recherche globale (sidebar) */
   .sidebar-search { position: relative; margin: 2px 0 10px; }

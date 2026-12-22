@@ -1680,6 +1680,35 @@
     }
   }
 
+  // ---- Audio des réunions : envoi du fichier (binaire) vers le dossier
+  // Drive "Souffleur - Configuration/Audio", en plus de la copie locale PC. ----
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+      reader.onerror = () => reject(reader.error || new Error('lecture du fichier audio impossible'));
+      reader.readAsDataURL(blob);
+    });
+  }
+  async function uploadAudioToDrive(name, blob) {
+    const cfg = driveConfig();
+    if (!cfg) return { ok: false, error: 'Drive non configuré' };
+    try {
+      const dataBase64 = await blobToBase64(blob);
+      const res = await fetch(cfg.url, {
+        method: 'POST',
+        body: JSON.stringify({
+          token: cfg.token, mode: 'audio_upload', name: name,
+          mimeType: blob.type || 'audio/webm', dataBase64: dataBase64,
+        }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (data.ok !== true) throw new Error(data.error || 'erreur inconnue');
+      return { ok: true };
+    } catch (e) { return { ok: false, error: e.message }; }
+  }
+
   // ---- Discussions "Standard" : lire/lister/créer les dossiers Drive ----
   // Le script Apps Script encore déployé peut être une ancienne version qui
   // ne connaît pas les modes "standard" (list_standard/create_standard/...) :
@@ -5789,6 +5818,17 @@
       });
     }
 
+    // Copie Drive de l'audio (en plus du dossier PC ci-dessus), dans le même
+    // dossier unifié "Souffleur - Configuration" que la config/clés API.
+    if (currentAudioBlob && driveConfig()) {
+      const audioToSendDrive = currentAudioBlob;
+      uploadAudioToDrive(baseName + '.webm', audioToSendDrive).then((res) => {
+        driveSyncStatusEl.textContent = res.ok
+          ? 'Audio envoyé sur Drive (' + baseName + '.webm).'
+          : 'Échec de l\'envoi audio sur Drive : ' + (res.error || '');
+      });
+    }
+
     finalizedLines = [];
     recentText = '';
     recordedChunks = [];
@@ -6115,6 +6155,16 @@
     chips.push(
       '<span class="status-chip ' + (lfsFileHandle ? 'ok' : '') + '">' +
       (lfsFileHandle ? '💾 Fichier connecté' : '💾 Non connecté') + '</span>'
+    );
+    const unifiedClass = unifiedSyncState === 'ok' ? 'ok' : (unifiedSyncState === 'checking' ? 'warn' : 'err');
+    const unifiedLabel = unifiedSyncState === 'ok' ? '🟢 Drive synchronisé'
+      : unifiedSyncState === 'checking' ? '🟡 Drive : connexion...'
+      : unifiedSyncState === 'error' ? '🔴 Drive : erreur de synchro'
+      : '🔴 Drive non connecté';
+    chips.push(
+      '<span class="status-chip ' + unifiedClass + '" title="' +
+      escapeHtml(unifiedSyncState === 'error' ? unifiedSyncLastError : 'Synchro unifiée (config, clés API, historique, audio) avec le dossier Drive') +
+      '">' + unifiedLabel + '</span>'
     );
     chips.push(
       '<span class="status-chip ' + (aiActive ? 'ok' : 'warn') + '">' +
@@ -6611,13 +6661,77 @@
       if (handle) { lfsFileHandle = handle; await lfsReadAndApply(); }
     } catch (e) { /* pas de fichier connecté précédemment */ }
   }
+
+  // ---------------- Synchronisation unifiée Google Drive ----------------
+  // Même principe que la sauvegarde locale sur fichier ci-dessus (mêmes
+  // LFS_KEYS, donc y compris les clés API), mais vers un dossier Drive
+  // partagé entre tous les appareils (PC, téléphone, navigateur neuf), via
+  // la même passerelle Apps Script que driveUrl/driveToken. Permet à une
+  // app ouverte pour la première fois sur un appareil de récupérer toute
+  // la config sans tout ressaisir. L'audio passe par uploadAudioToDrive
+  // (voir plus haut), déclenché séparément à la fin de chaque réunion.
+  let unifiedSyncTimer = null;
+  let unifiedSyncState = 'off'; // off | checking | ok | error
+  let unifiedSyncLastError = '';
+  function setUnifiedSyncState(state, extra) {
+    unifiedSyncState = state;
+    unifiedSyncLastError = extra || '';
+    renderGlobalStatusBar();
+  }
+  function unifiedSyncData() {
+    const data = {};
+    LFS_KEYS.forEach((k) => { const v = localStorage.getItem(k); if (v !== null) data[k] = v; });
+    return data;
+  }
+  async function unifiedPushConfig() {
+    const cfg = driveConfig();
+    if (!cfg) { setUnifiedSyncState('off'); return; }
+    try {
+      await uploadTextToDrive('config.json', JSON.stringify(unifiedSyncData()), { folder: 'config_rag' });
+      setUnifiedSyncState('ok');
+    } catch (e) { setUnifiedSyncState('error', e.message); }
+  }
+  function scheduleUnifiedPush() {
+    if (!driveConfig()) return;
+    clearTimeout(unifiedSyncTimer);
+    unifiedSyncTimer = setTimeout(unifiedPushConfig, 2000);
+  }
+  async function unifiedPullConfig() {
+    const cfg = driveConfig();
+    if (!cfg) { setUnifiedSyncState('off'); return; }
+    setUnifiedSyncState('checking');
+    try {
+      const sep = cfg.url.includes('?') ? '&' : '?';
+      const res = await fetch(cfg.url + sep + 'token=' + encodeURIComponent(cfg.token) + '&mode=config_read');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (data.error) throw new Error(data.error);
+      if (data.exists && data.data) {
+        const parsed = JSON.parse(data.data);
+        Object.keys(parsed).forEach((k) => { if (LFS_KEYS.indexOf(k) !== -1) localStorage.setItem(k, parsed[k]); });
+        loadConfig();
+        renderDiscussionCards();
+        renderStandardDiscussionCards();
+      }
+      setUnifiedSyncState('ok');
+    } catch (e) { setUnifiedSyncState('error', e.message); }
+  }
+  async function initUnifiedDriveSync() {
+    if (!driveConfig()) { setUnifiedSyncState('off'); return; }
+    await unifiedPullConfig(); // au premier chargement sur un appareil, récupère tout depuis le Drive
+  }
+
   // Toute écriture souffleur_web_* dans localStorage déclenche une
-  // sauvegarde (différée) sur le fichier connecté, s'il y en a un.
+  // sauvegarde (différée) sur le fichier connecté, s'il y en a un, et sur
+  // le dossier Drive unifié s'il est configuré.
   (function () {
     const _setItem = localStorage.setItem.bind(localStorage);
     localStorage.setItem = function (key, value) {
       _setItem(key, value);
-      if (typeof key === 'string' && key.indexOf('souffleur_web_') === 0) scheduleLocalFileSync();
+      if (typeof key === 'string' && key.indexOf('souffleur_web_') === 0) {
+        scheduleLocalFileSync();
+        scheduleUnifiedPush();
+      }
     };
   })();
 
@@ -6635,4 +6749,7 @@
   // Synchronise automatiquement au chargement si Drive est déjà configuré,
   // pour que le glossaire soit prêt sans clic manuel à chaque session.
   if (driveConfig()) performDriveSync();
+  // Récupère la config unifiée (clés API incluses) depuis le Drive, pour
+  // qu'un appareil/navigateur neuf n'ait rien à ressaisir manuellement.
+  initUnifiedDriveSync();
 })();
