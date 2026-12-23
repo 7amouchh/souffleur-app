@@ -45,6 +45,9 @@ function doGet(e) {
     }
     return json_({ files: list });
   }
+  if (mode === 'deepgram_balance') {
+    return getDeepgramBalance_(String(e.parameter.dgKey || '').trim());
+  }
   if (mode === 'audio_read') {
     const name = String(e.parameter.name || '').trim();
     if (!name) return json_({ error: 'bad request' });
@@ -273,6 +276,56 @@ function read_(f) {
     }
   } catch (err) {}
   return '';
+}
+
+// Récupère le solde de crédit Deepgram pour la clé API fournie. Appelé
+// côté serveur (Apps Script), car l'API Management/Balances de Deepgram
+// bloque les appels CORS depuis un navigateur (vérifié : OPTIONS renvoie
+// "Origin is not allowed to make this request") — impossible à interroger
+// directement depuis l'app cliente, 100% statique sur GitHub Pages.
+function getDeepgramBalance_(dgKey) {
+  if (!dgKey) return json_({ error: 'clé Deepgram manquante' });
+  const headers = { Authorization: 'Token ' + dgKey };
+  try {
+    const projRes = UrlFetchApp.fetch('https://api.deepgram.com/v1/projects', {
+      headers: headers, muteHttpExceptions: true,
+    });
+    if (projRes.getResponseCode() !== 200) {
+      return json_({ error: 'Deepgram HTTP ' + projRes.getResponseCode() + ' (projets)' });
+    }
+    const projects = JSON.parse(projRes.getContentText()).projects || [];
+    if (!projects.length) return json_({ error: 'aucun projet Deepgram trouvé pour cette clé' });
+    const projectId = projects[0].project_id;
+
+    const balRes = UrlFetchApp.fetch(
+      'https://api.deepgram.com/v1/projects/' + encodeURIComponent(projectId) + '/balances',
+      { headers: headers, muteHttpExceptions: true }
+    );
+    if (balRes.getResponseCode() !== 200) {
+      return json_({ error: 'Deepgram HTTP ' + balRes.getResponseCode() + ' (solde)' });
+    }
+    const balances = JSON.parse(balRes.getContentText()).balances || [];
+    // On additionne tous les "packs" de crédit actifs (amount) pour obtenir
+    // un solde total ; units est normalement "usd" pour un compte Deepgram
+    // standard.
+    let total = 0;
+    let units = null;
+    balances.forEach(function (b) {
+      const amount = parseFloat(b.amount);
+      if (!isNaN(amount)) total += amount;
+      if (!units) units = b.units;
+    });
+    return json_({
+      ok: true,
+      projectId: projectId,
+      totalBalance: total,
+      units: units,
+      balances: balances,
+      checkedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    return json_({ error: 'erreur réseau Deepgram : ' + err.message });
+  }
 }
 
 function json_(o) {

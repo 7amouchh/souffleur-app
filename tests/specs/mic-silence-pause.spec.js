@@ -1,11 +1,13 @@
-// Vérifie l'optimisation ajoutée le 24/12/2026 : pause/reprise automatique
-// du socket Deepgram micro pendant les silences prolongés, pour réduire le
-// temps de connexion facturé (Deepgram facture au temps de connexion, pas au
-// volume de parole réel — voir micSilenceTick()/pauseMicSocketForSilence()/
+// Vérifie l'optimisation ajoutée le 24/12/2026 (seuil ramené à 15s le même
+// jour, et généralisée au son système dans la foulée — voir
+// sys-silence-pause.spec.js) : pause/reprise automatique du socket Deepgram
+// micro pendant les silences prolongés, pour réduire le temps de connexion
+// facturé (Deepgram facture au temps de connexion, pas au volume de parole
+// réel — voir micSilenceTick()/pauseMicSocketForSilence()/
 // resumeMicSocketFromSilence() dans docs/app.js).
 //
 // On pilote micSilenceTick() directement (un "tick" = un échantillon), sans
-// attendre MIC_SILENCE_PAUSE_MS de vrai temps réel : un faux micAnalyser
+// attendre SILENCE_PAUSE_MS de vrai temps réel : un faux micAnalyser
 // renvoie un niveau contrôlé (silence ou parole) à chaque appel.
 
 const injectScript = `
@@ -65,11 +67,11 @@ const injectScript = `
       const levelSilence = currentMicLevel();
       fakeLevel = 0.3;
       const levelSpeech = currentMicLevel();
-      const levelComputationOk = levelSilence < MIC_SILENCE_THRESHOLD && levelSpeech >= MIC_SILENCE_THRESHOLD;
+      const levelComputationOk = levelSilence < SILENCE_THRESHOLD && levelSpeech >= SILENCE_THRESHOLD;
 
       // --- Silence prolongé : le socket micro doit se fermer, sans warning ---
       fakeLevel = 0;
-      const ticksNeeded = Math.ceil(MIC_SILENCE_PAUSE_MS / MIC_SILENCE_CHECK_MS);
+      const ticksNeeded = Math.ceil(SILENCE_PAUSE_MS / SILENCE_CHECK_MS);
       for (let i = 0; i < ticksNeeded; i++) micSilenceTick();
       const pausedAfterSilence = micPausedForSilence === true && wsMic === null && wsMicClosed === true && micRecorderStopped === true;
       const oncloseWasDisarmed = fakeWsMic.onclose === null; // désarmé par pauseMicSocketForSilence() avant close()
@@ -77,9 +79,9 @@ const injectScript = `
 
       // --- La parole reprend : il faut la rouvrir, après confirmation (pas sur 1 seul tick bruyant) ---
       fakeLevel = 0.3;
-      micSilenceTick(); // 1er tick fort : pas encore assez pour MIC_SPEECH_CONFIRM_SAMPLES
+      micSilenceTick(); // 1er tick fort : pas encore assez pour SPEECH_CONFIRM_SAMPLES
       const notYetResumedOnFirstTick = openMicSocketCalls === 0;
-      for (let i = 1; i < MIC_SPEECH_CONFIRM_SAMPLES; i++) micSilenceTick();
+      for (let i = 1; i < SPEECH_CONFIRM_SAMPLES; i++) micSilenceTick();
       const resumedAfterConfirm = openMicSocketCalls === 1 && micPausedForSilence === false;
 
       // --- Pas de pause si la réunion est terminée (liveView caché) ---
@@ -112,7 +114,7 @@ function assert(result, pageErrors) {
     checks.push({ ok: false, label: 'pas d\'erreur runtime', detail: result.error });
     return checks;
   }
-  checks.push({ ok: result.levelComputationOk === true, label: 'currentMicLevel() distingue silence et parole via le seuil MIC_SILENCE_THRESHOLD' });
+  checks.push({ ok: result.levelComputationOk === true, label: 'currentMicLevel() distingue silence et parole via le seuil SILENCE_THRESHOLD' });
   checks.push({ ok: result.pausedAfterSilence === true, label: 'un silence prolongé ferme le socket micro (wsMic) et arrête micRecorder' });
   checks.push({ ok: result.oncloseWasDisarmed === true, label: 'onclose est désarmé avant la fermeture volontaire (pas de résidu d\'avertissement)' });
   checks.push({ ok: result.noWarningShown === true, label: 'la fermeture volontaire pour silence n\'affiche pas l\'avertissement "Connexion Deepgram (micro) fermée"' });

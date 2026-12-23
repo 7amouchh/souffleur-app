@@ -570,6 +570,18 @@
         </div>
       </div>
       <div class="hint">Sert à détecter qu'on s'adresse à toi par ton prénom (même sans "tu"/"vous", et même avec plusieurs autres intervenants) pour déclencher directement une suggestion du souffleur.</div>
+      <h2 style="margin-top:20px;">Crédit Deepgram</h2>
+      <div class="hint">Deepgram ne permet pas d'interroger son solde directement depuis le navigateur (CORS bloqué) : la vérification passe par ton Google Apps Script existant (onglet 💾 Sauvegarde). Une alerte s'affiche automatiquement au démarrage d'une réunion si le solde passe sous le seuil.</div>
+      <div class="row">
+        <div>
+          <label>Seuil d'alerte (en $, si le solde est en USD)</label>
+          <input type="number" id="deepgramBalanceThreshold" placeholder="10" value="10" min="0" step="1" />
+        </div>
+        <div style="display:flex; align-items:flex-end;">
+          <button class="secondary small" id="checkDeepgramBalanceBtn" type="button">🔄 Vérifier mon crédit Deepgram</button>
+        </div>
+      </div>
+      <div id="deepgramBalanceResult" class="hint"></div>
       <h2 style="margin-top:20px;">Utilisation API (14 derniers jours)</h2>
       <div class="hint">Nombre de requêtes IA par jour (indicatif, pas un quota exact) — utile pour repérer si un jour approche la limite gratuite avant que ça bloque en pleine réunion.</div>
       <div id="apiUsageHistoryChart"></div>

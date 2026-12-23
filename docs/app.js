@@ -77,17 +77,28 @@
   const meetingClockEl = $('meetingClock');
   const listeningIndicatorEl = $('listeningIndicator');
   // Reflète l'état réel des sockets Deepgram (pas une simple supposition) :
-  // vert/pulsant si le micro est connecté (le son système est optionnel,
-  // mentionné dans le libellé seulement s'il est actif lui aussi), gris sinon.
+  // vert/pulsant dès qu'au moins un des deux (micro ou système) est
+  // connecté — les deux pouvant désormais se mettre en pause indépendamment
+  // sur silence prolongé (voir micSilenceTick/sysSilenceTick plus bas).
   function updateListeningIndicator() {
     if (!listeningIndicatorEl) return;
     const micOpen = !!(wsMic && wsMic.readyState === WebSocket.OPEN);
     const sysOpen = !!(wsSys && wsSys.readyState === WebSocket.OPEN);
     const txtEl = listeningIndicatorEl.querySelector('.txt');
-    listeningIndicatorEl.classList.toggle('on', micOpen);
-    txtEl.textContent = micOpen
-      ? (sysOpen ? 'À l\'écoute (micro + son système)' : 'À l\'écoute (micro)')
-      : (micPausedForSilence ? 'Micro en pause (silence) — reprend dès que tu parles' : 'Connexion en pause');
+    listeningIndicatorEl.classList.toggle('on', micOpen || sysOpen);
+    let label;
+    if (micOpen && sysOpen) {
+      label = 'À l\'écoute (micro + son système)';
+    } else if (micOpen && !sysOpen) {
+      label = sysPausedForSilence ? 'À l\'écoute (micro) — son système en pause (silence)' : 'À l\'écoute (micro)';
+    } else if (!micOpen && sysOpen) {
+      label = micPausedForSilence ? 'À l\'écoute (son système) — micro en pause (silence)' : 'À l\'écoute (son système)';
+    } else if (micPausedForSilence || sysPausedForSilence) {
+      label = 'En pause (silence) — reprend dès que quelqu\'un parle';
+    } else {
+      label = 'Connexion en pause';
+    }
+    txtEl.textContent = label;
   }
   const dashboardGlossaryListEl = $('dashboardGlossaryList');
   const dashboardGlossaryTitleEl = $('dashboardGlossaryTitle');
@@ -207,6 +218,9 @@
   const meetingLanguageLiveEl = $('meetingLanguageLive');
   const driveUrlEl = $('driveUrl');
   const driveTokenEl = $('driveToken');
+  const deepgramBalanceThresholdEl = $('deepgramBalanceThreshold');
+  const checkDeepgramBalanceBtn = $('checkDeepgramBalanceBtn');
+  const deepgramBalanceResultEl = $('deepgramBalanceResult');
   const driveSyncBtn = $('driveSyncBtn');
   const driveSyncStatusEl = $('driveSyncStatus');
   const ragStatusEl = $('ragStatus');
@@ -854,6 +868,7 @@
         translateEnabledEl.checked = !!cfg.translateEnabled;
         translateEnabledLiveEl.checked = !!cfg.translateEnabled;
         driveUrlEl.value = cfg.driveUrl || '';
+        deepgramBalanceThresholdEl.value = cfg.deepgramBalanceThreshold || '10';
         driveTokenEl.value = cfg.driveToken || '';
       }
     } catch (e) { /* ignore */ }
@@ -910,6 +925,7 @@
         translateEnabled: translateEnabledEl.checked,
         driveUrl: driveUrlEl.value,
         driveToken: driveTokenEl.value,
+        deepgramBalanceThreshold: deepgramBalanceThresholdEl.value,
       }));
     } catch (e) { /* ignore */ }
     renderGlobalStatusBar();
@@ -1643,6 +1659,64 @@
     const token = driveTokenEl.value.trim();
     return (url && token) ? { url, token } : null;
   }
+
+  // ---- Crédit Deepgram restant ----
+  // Deepgram bloque les appels CORS depuis un navigateur sur son API
+  // Management/Balances (vérifié : une requête OPTIONS renvoie "Origin is
+  // not allowed to make this request") — impossible à interroger directement
+  // depuis cette app 100% statique. On passe donc par le même Apps Script
+  // que la synchro Drive (mode=deepgram_balance), qui lui tourne côté
+  // serveur et n'est pas soumis à cette restriction.
+  function formatDeepgramBalanceResult(data) {
+    if (!data) return '';
+    if (data.error) return '⚠️ ' + data.error;
+    const isUsd = String(data.units || '').toLowerCase() === 'usd';
+    const amountTxt = isUsd ? ('$' + Number(data.totalBalance).toFixed(2)) : (data.totalBalance + ' ' + (data.units || ''));
+    const when = data.checkedAt ? new Date(data.checkedAt).toLocaleString('fr-FR') : '';
+    return 'Solde Deepgram : ' + amountTxt + (when ? ' (vérifié ' + when + ')' : '');
+  }
+
+  // auto=true : appel silencieux au démarrage d'une réunion (pas d'erreur
+  // affichée si rien n'est configuré, juste pas de vérification) ; auto=false
+  // (bouton manuel) : affiche aussi les erreurs de configuration.
+  async function checkDeepgramBalance(auto) {
+    const cfg = driveConfig();
+    const dgKey = deepgramKeyEl.value.trim();
+    if (!cfg || !dgKey) {
+      if (!auto && deepgramBalanceResultEl) {
+        deepgramBalanceResultEl.textContent = !cfg
+          ? '⚠️ Configure d\'abord la synchro Google Drive (onglet 💾 Sauvegarde) pour pouvoir vérifier ton crédit Deepgram.'
+          : '⚠️ Renseigne ta clé API Deepgram ci-dessus.';
+      }
+      return null;
+    }
+    const sep = cfg.url.includes('?') ? '&' : '?';
+    const q = sep + 'token=' + encodeURIComponent(cfg.token) + '&mode=deepgram_balance&dgKey=' + encodeURIComponent(dgKey);
+    let data;
+    try {
+      const res = await fetch(cfg.url + q);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      data = await res.json();
+    } catch (e) {
+      data = { error: e.message };
+    }
+    if (deepgramBalanceResultEl) deepgramBalanceResultEl.textContent = formatDeepgramBalanceResult(data);
+    if (!data.error) {
+      const threshold = parseFloat(deepgramBalanceThresholdEl.value);
+      const isUsd = String(data.units || '').toLowerCase() === 'usd';
+      if (isUsd && !isNaN(threshold) && Number(data.totalBalance) < threshold) {
+        setStatus('⚠️ Crédit Deepgram faible : $' + Number(data.totalBalance).toFixed(2) + ' restant (seuil : $' + threshold + ').', 'warn');
+      }
+    }
+    return data;
+  }
+  if (checkDeepgramBalanceBtn) {
+    checkDeepgramBalanceBtn.addEventListener('click', () => {
+      deepgramBalanceResultEl.textContent = 'Vérification en cours...';
+      checkDeepgramBalance(false);
+    });
+  }
+
   const DRIVE_CHUNK_SIZE = 1800;
   // extraParams (optionnel) : paramètres supplémentaires pour choisir la
   // destination côté script, ex. { folder: 'standard', discussion: 'NAO / CV' }
@@ -3023,21 +3097,27 @@
   let micSourceNode = null; // noeud d'entrée du micro courant dans ce mixage, pour pouvoir le remplacer
   let sysSourceNode = null; // idem côté son système
 
-  // Pause/reprise auto du socket Deepgram micro sur silence prolongé : le
-  // son système reste facturé en continu (il doit capter les autres en
-  // permanence), mais le micro, lui, n'a besoin d'être connecté que quand TU
-  // parles. Fermer le socket pendant les longs silences (tu écoutes sans
-  // parler) réduit le temps de connexion facturé, sans changer de
-  // fournisseur ni toucher au pipeline audio existant.
-  const MIC_SILENCE_PAUSE_MS = 45000; // silence continu avant fermeture du socket micro
-  const MIC_SILENCE_CHECK_MS = 300; // fréquence d'échantillonnage du niveau micro
-  const MIC_SILENCE_THRESHOLD = 0.015; // niveau RMS (0-1) en dessous duquel on considère "silence"
-  const MIC_SPEECH_CONFIRM_SAMPLES = 2; // échantillons consécutifs au-dessus du seuil avant réouverture (évite de rouvrir sur un bruit bref)
+  // Pause/reprise auto des sockets Deepgram (micro ET système) sur silence
+  // prolongé : chaque socket n'a besoin d'être connecté que quand il y a
+  // vraiment quelque chose à transcrire sur ce canal. Fermer le socket
+  // pendant les longs silences réduit le temps de connexion facturé, sans
+  // changer de fournisseur ni toucher au pipeline audio existant. Risque
+  // (assumé, demandé tel quel) : côté système, un seuil court veut dire une
+  // reprise plus rapide mais un peu plus de chances de perdre le tout début
+  // d'une phrase si quelqu'un reparle juste après la fermeture.
+  const SILENCE_PAUSE_MS = 15000; // silence continu avant fermeture du socket (micro et système)
+  const SILENCE_CHECK_MS = 300; // fréquence d'échantillonnage du niveau audio
+  const SILENCE_THRESHOLD = 0.015; // niveau RMS (0-1) en dessous duquel on considère "silence"
+  const SPEECH_CONFIRM_SAMPLES = 2; // échantillons consécutifs au-dessus du seuil avant réouverture (évite de rouvrir sur un bruit bref)
   let micAnalyser = null; // AnalyserNode dédié, branché sur le flux micro brut (indépendant du socket Deepgram)
-  let micSilenceTimer = null;
+  let sysAnalyser = null; // idem côté son système
+  let silenceWatchTimer = null; // un seul timer surveille les 2 canaux
   let micPausedForSilence = false; // true si wsMic est fermé volontairement (silence), pas en erreur
   let micSilentSamples = 0;
   let micActiveSamples = 0;
+  let sysPausedForSilence = false; // true si wsSys est fermé volontairement (silence), pas en erreur
+  let sysSilentSamples = 0;
+  let sysActiveSamples = 0;
   let meetingLanguage = 'multi'; // 'multi' (auto FR/EN), 'fr' ou 'en'
   let revealedLive = false;
   let interimDivs = {}; // par speakerKey
@@ -3522,7 +3602,11 @@
     };
     wsSys.onerror = () => { setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err'); updateListeningIndicator(); };
     wsSys.onclose = () => {
-      if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (son système) fermée.', 'warn');
+      // Pas d'avertissement si c'est nous qui avons fermé volontairement le
+      // socket pour cause de silence prolongé (voir pauseSysSocketForSilence).
+      if (!liveView.classList.contains('hidden') && !sysPausedForSilence) {
+        setStatus('Connexion Deepgram (son système) fermée.', 'warn');
+      }
       updateListeningIndicator();
     };
   }
@@ -3571,22 +3655,27 @@
     };
   }
 
-  // Crée (une seule fois par réunion) l'AnalyserNode qui surveille en
-  // continu le niveau du micro brut, indépendamment du socket Deepgram —
-  // c'est ce qui permet de savoir si tu parles même quand le socket est en
-  // pause.
+  // Crée (une seule fois par réunion) les AnalyserNode qui surveillent en
+  // continu le niveau du micro et du son système bruts, indépendamment des
+  // sockets Deepgram — c'est ce qui permet de savoir si ça parle même
+  // pendant qu'un socket est en pause.
   function ensureMicAnalyser() {
     if (!audioCtx || micAnalyser) return;
     micAnalyser = audioCtx.createAnalyser();
     micAnalyser.fftSize = 512;
   }
+  function ensureSysAnalyser() {
+    if (!audioCtx || sysAnalyser) return;
+    sysAnalyser = audioCtx.createAnalyser();
+    sysAnalyser.fftSize = 512;
+  }
 
-  // Niveau RMS (0 à ~1) du micro à l'instant présent, à partir de
-  // l'AnalyserNode. 0 si pas encore disponible.
-  function currentMicLevel() {
-    if (!micAnalyser) return 0;
-    const data = new Uint8Array(micAnalyser.fftSize);
-    micAnalyser.getByteTimeDomainData(data);
+  // Niveau RMS (0 à ~1) à l'instant présent, à partir d'un AnalyserNode. 0 si
+  // pas encore disponible.
+  function analyserLevel(analyser) {
+    if (!analyser) return 0;
+    const data = new Uint8Array(analyser.fftSize);
+    analyser.getByteTimeDomainData(data);
     let sumSquares = 0;
     for (let i = 0; i < data.length; i++) {
       const v = (data[i] - 128) / 128;
@@ -3594,6 +3683,8 @@
     }
     return Math.sqrt(sumSquares / data.length);
   }
+  function currentMicLevel() { return analyserLevel(micAnalyser); }
+  function currentSysLevel() { return analyserLevel(sysAnalyser); }
 
   // Ferme le socket Deepgram du micro après un silence prolongé (économise
   // le temps de connexion facturé par Deepgram) sans jamais couper la
@@ -3617,44 +3708,82 @@
     openMicSocket();
   }
 
-  // Boucle de surveillance : échantillonne le niveau micro toutes les
-  // MIC_SILENCE_CHECK_MS. Ferme le socket après MIC_SILENCE_PAUSE_MS de
-  // silence continu ; le rouvre dès que MIC_SPEECH_CONFIRM_SAMPLES
-  // échantillons consécutifs dépassent le seuil (évite de rouvrir sur un
-  // simple bruit bref).
-  // Logique d'un seul échantillon, extraite de startMicSilenceWatch pour
-  // être testable sans attendre MIC_SILENCE_PAUSE_MS de vrai temps réel
+  // Même logique côté son système (les autres participants).
+  function pauseSysSocketForSilence() {
+    if (!wsSys || wsSys.readyState !== WebSocket.OPEN) return;
+    sysPausedForSilence = true;
+    try { wsSys.onclose = null; wsSys.close(); } catch (e) {}
+    wsSys = null;
+    if (sysRecorder) { try { sysRecorder.stop(); } catch (e) {} sysRecorder = null; }
+    updateListeningIndicator();
+  }
+  function resumeSysSocketFromSilence() {
+    if (!sysPausedForSilence) return;
+    sysPausedForSilence = false;
+    sysActiveSamples = 0;
+    openSysSocket();
+  }
+
+  // Boucles de surveillance (une par canal) : échantillonnent le niveau
+  // audio toutes les SILENCE_CHECK_MS. Ferment le socket après
+  // SILENCE_PAUSE_MS de silence continu ; le rouvrent dès que
+  // SPEECH_CONFIRM_SAMPLES échantillons consécutifs dépassent le seuil
+  // (évite de rouvrir sur un simple bruit bref). Logique d'un seul
+  // échantillon, extraite de startSilenceWatch pour être testable sans
+  // attendre SILENCE_PAUSE_MS de vrai temps réel
   // (tests/specs/mic-silence-pause.spec.js l'appelle directement en boucle).
   function micSilenceTick() {
     if (!micConnected || !micStream || liveView.classList.contains('hidden')) return;
     const level = currentMicLevel();
-    if (level >= MIC_SILENCE_THRESHOLD) {
+    if (level >= SILENCE_THRESHOLD) {
       micSilentSamples = 0;
       micActiveSamples++;
-      if (micPausedForSilence && micActiveSamples >= MIC_SPEECH_CONFIRM_SAMPLES) {
+      if (micPausedForSilence && micActiveSamples >= SPEECH_CONFIRM_SAMPLES) {
         resumeMicSocketFromSilence();
       }
     } else {
       micActiveSamples = 0;
       if (!micPausedForSilence) {
         micSilentSamples++;
-        if (micSilentSamples * MIC_SILENCE_CHECK_MS >= MIC_SILENCE_PAUSE_MS) {
+        if (micSilentSamples * SILENCE_CHECK_MS >= SILENCE_PAUSE_MS) {
           pauseMicSocketForSilence();
         }
       }
     }
   }
-
-  function startMicSilenceWatch() {
-    stopMicSilenceWatch();
-    micSilenceTimer = setInterval(micSilenceTick, MIC_SILENCE_CHECK_MS);
+  function sysSilenceTick() {
+    if (!sysStream || liveView.classList.contains('hidden')) return;
+    const level = currentSysLevel();
+    if (level >= SILENCE_THRESHOLD) {
+      sysSilentSamples = 0;
+      sysActiveSamples++;
+      if (sysPausedForSilence && sysActiveSamples >= SPEECH_CONFIRM_SAMPLES) {
+        resumeSysSocketFromSilence();
+      }
+    } else {
+      sysActiveSamples = 0;
+      if (!sysPausedForSilence) {
+        sysSilentSamples++;
+        if (sysSilentSamples * SILENCE_CHECK_MS >= SILENCE_PAUSE_MS) {
+          pauseSysSocketForSilence();
+        }
+      }
+    }
   }
 
-  function stopMicSilenceWatch() {
-    if (micSilenceTimer) { clearInterval(micSilenceTimer); micSilenceTimer = null; }
+  function startSilenceWatch() {
+    stopSilenceWatch();
+    silenceWatchTimer = setInterval(() => { micSilenceTick(); sysSilenceTick(); }, SILENCE_CHECK_MS);
+  }
+
+  function stopSilenceWatch() {
+    if (silenceWatchTimer) { clearInterval(silenceWatchTimer); silenceWatchTimer = null; }
     micSilentSamples = 0;
     micActiveSamples = 0;
     micPausedForSilence = false;
+    sysSilentSamples = 0;
+    sysActiveSamples = 0;
+    sysPausedForSilence = false;
   }
 
   // Surveille la fin (physique) des pistes du micro courant — ex. casque
@@ -3764,7 +3893,12 @@
       if (audioCtx && audioDestination) {
         sysSourceNode = audioCtx.createMediaStreamSource(sysStream);
         sysSourceNode.connect(audioDestination);
+        ensureSysAnalyser();
+        try { sysSourceNode.connect(sysAnalyser); } catch (e) {}
       }
+      sysPausedForSilence = false; // nouveau partage : on repart sur un état "actif", pas "en pause silence"
+      sysSilentSamples = 0;
+      sysActiveSamples = 0;
       watchDisplayAudioTracks();
       openSysSocket();
       resumeSysAudioBtn.classList.add('hidden');
@@ -3851,7 +3985,12 @@
       audioDestination = destination;
       micSourceNode = null;
       sysSourceNode = null;
-      if (sysStream) { sysSourceNode = audioCtx.createMediaStreamSource(sysStream); sysSourceNode.connect(destination); }
+      if (sysStream) {
+        sysSourceNode = audioCtx.createMediaStreamSource(sysStream);
+        sysSourceNode.connect(destination);
+        ensureSysAnalyser();
+        try { sysSourceNode.connect(sysAnalyser); } catch (e) {}
+      }
       if (micConnected) {
         micSourceNode = audioCtx.createMediaStreamSource(micStream);
         micSourceNode.connect(destination);
@@ -3862,8 +4001,10 @@
 
       recordedChunks = [];
       connectDeepgramSockets();
-      if (micConnected) { watchMicTracks(); startMicSilenceWatch(); }
+      if (micConnected) watchMicTracks();
       if (sysStream) watchDisplayAudioTracks();
+      if (micConnected || sysStream) startSilenceWatch();
+      checkDeepgramBalance(true).catch(() => {}); // vérif crédit Deepgram en tâche de fond, ne bloque jamais le démarrage
     } catch (e) {
       setStatus('Capture annulée ou refusée : ' + e.message, 'err');
     }
@@ -5397,8 +5538,9 @@
   function endMeeting() {
     disarmCaptureQuestion();
     stopMeetingClock();
-    stopMicSilenceWatch();
+    stopSilenceWatch();
     micAnalyser = null;
+    sysAnalyser = null;
     try { mediaRecorder && mediaRecorder.state !== 'inactive' && mediaRecorder.stop(); } catch (e) {}
     try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { displayStream && displayStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
