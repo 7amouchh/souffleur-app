@@ -87,7 +87,7 @@
     listeningIndicatorEl.classList.toggle('on', micOpen);
     txtEl.textContent = micOpen
       ? (sysOpen ? 'À l\'écoute (micro + son système)' : 'À l\'écoute (micro)')
-      : 'Connexion en pause';
+      : (micPausedForSilence ? 'Micro en pause (silence) — reprend dès que tu parles' : 'Connexion en pause');
   }
   const dashboardGlossaryListEl = $('dashboardGlossaryList');
   const dashboardGlossaryTitleEl = $('dashboardGlossaryTitle');
@@ -3022,6 +3022,22 @@
   let audioDestination = null; // noeud de sortie du mixage micro+système (fichier téléchargeable)
   let micSourceNode = null; // noeud d'entrée du micro courant dans ce mixage, pour pouvoir le remplacer
   let sysSourceNode = null; // idem côté son système
+
+  // Pause/reprise auto du socket Deepgram micro sur silence prolongé : le
+  // son système reste facturé en continu (il doit capter les autres en
+  // permanence), mais le micro, lui, n'a besoin d'être connecté que quand TU
+  // parles. Fermer le socket pendant les longs silences (tu écoutes sans
+  // parler) réduit le temps de connexion facturé, sans changer de
+  // fournisseur ni toucher au pipeline audio existant.
+  const MIC_SILENCE_PAUSE_MS = 45000; // silence continu avant fermeture du socket micro
+  const MIC_SILENCE_CHECK_MS = 300; // fréquence d'échantillonnage du niveau micro
+  const MIC_SILENCE_THRESHOLD = 0.015; // niveau RMS (0-1) en dessous duquel on considère "silence"
+  const MIC_SPEECH_CONFIRM_SAMPLES = 2; // échantillons consécutifs au-dessus du seuil avant réouverture (évite de rouvrir sur un bruit bref)
+  let micAnalyser = null; // AnalyserNode dédié, branché sur le flux micro brut (indépendant du socket Deepgram)
+  let micSilenceTimer = null;
+  let micPausedForSilence = false; // true si wsMic est fermé volontairement (silence), pas en erreur
+  let micSilentSamples = 0;
+  let micActiveSamples = 0;
   let meetingLanguage = 'multi'; // 'multi' (auto FR/EN), 'fr' ou 'en'
   let revealedLive = false;
   let interimDivs = {}; // par speakerKey
@@ -3545,9 +3561,100 @@
     };
     wsMic.onerror = () => { setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err'); updateListeningIndicator(); };
     wsMic.onclose = () => {
-      if (!liveView.classList.contains('hidden')) setStatus('Connexion Deepgram (micro) fermée.', 'warn');
+      // Pas d'avertissement si c'est nous qui avons fermé volontairement le
+      // socket pour cause de silence prolongé (voir pauseMicSocketForSilence) :
+      // ce n'est pas une erreur, juste une pause pour économiser du crédit.
+      if (!liveView.classList.contains('hidden') && !micPausedForSilence) {
+        setStatus('Connexion Deepgram (micro) fermée.', 'warn');
+      }
       updateListeningIndicator();
     };
+  }
+
+  // Crée (une seule fois par réunion) l'AnalyserNode qui surveille en
+  // continu le niveau du micro brut, indépendamment du socket Deepgram —
+  // c'est ce qui permet de savoir si tu parles même quand le socket est en
+  // pause.
+  function ensureMicAnalyser() {
+    if (!audioCtx || micAnalyser) return;
+    micAnalyser = audioCtx.createAnalyser();
+    micAnalyser.fftSize = 512;
+  }
+
+  // Niveau RMS (0 à ~1) du micro à l'instant présent, à partir de
+  // l'AnalyserNode. 0 si pas encore disponible.
+  function currentMicLevel() {
+    if (!micAnalyser) return 0;
+    const data = new Uint8Array(micAnalyser.fftSize);
+    micAnalyser.getByteTimeDomainData(data);
+    let sumSquares = 0;
+    for (let i = 0; i < data.length; i++) {
+      const v = (data[i] - 128) / 128;
+      sumSquares += v * v;
+    }
+    return Math.sqrt(sumSquares / data.length);
+  }
+
+  // Ferme le socket Deepgram du micro après un silence prolongé (économise
+  // le temps de connexion facturé par Deepgram) sans jamais couper la
+  // réunion. Le flux micro brut (micStream) continue d'être capté et
+  // surveillé par l'analyser pendant la pause — seule la connexion Deepgram
+  // est coupée.
+  function pauseMicSocketForSilence() {
+    if (!wsMic || wsMic.readyState !== WebSocket.OPEN) return;
+    micPausedForSilence = true;
+    try { wsMic.onclose = null; wsMic.close(); } catch (e) {}
+    wsMic = null;
+    if (micRecorder) { try { micRecorder.stop(); } catch (e) {} micRecorder = null; }
+    updateListeningIndicator();
+  }
+
+  // Rouvre le socket micro dès que la parole reprend après une pause silence.
+  function resumeMicSocketFromSilence() {
+    if (!micPausedForSilence) return;
+    micPausedForSilence = false;
+    micActiveSamples = 0;
+    openMicSocket();
+  }
+
+  // Boucle de surveillance : échantillonne le niveau micro toutes les
+  // MIC_SILENCE_CHECK_MS. Ferme le socket après MIC_SILENCE_PAUSE_MS de
+  // silence continu ; le rouvre dès que MIC_SPEECH_CONFIRM_SAMPLES
+  // échantillons consécutifs dépassent le seuil (évite de rouvrir sur un
+  // simple bruit bref).
+  // Logique d'un seul échantillon, extraite de startMicSilenceWatch pour
+  // être testable sans attendre MIC_SILENCE_PAUSE_MS de vrai temps réel
+  // (tests/specs/mic-silence-pause.spec.js l'appelle directement en boucle).
+  function micSilenceTick() {
+    if (!micConnected || !micStream || liveView.classList.contains('hidden')) return;
+    const level = currentMicLevel();
+    if (level >= MIC_SILENCE_THRESHOLD) {
+      micSilentSamples = 0;
+      micActiveSamples++;
+      if (micPausedForSilence && micActiveSamples >= MIC_SPEECH_CONFIRM_SAMPLES) {
+        resumeMicSocketFromSilence();
+      }
+    } else {
+      micActiveSamples = 0;
+      if (!micPausedForSilence) {
+        micSilentSamples++;
+        if (micSilentSamples * MIC_SILENCE_CHECK_MS >= MIC_SILENCE_PAUSE_MS) {
+          pauseMicSocketForSilence();
+        }
+      }
+    }
+  }
+
+  function startMicSilenceWatch() {
+    stopMicSilenceWatch();
+    micSilenceTimer = setInterval(micSilenceTick, MIC_SILENCE_CHECK_MS);
+  }
+
+  function stopMicSilenceWatch() {
+    if (micSilenceTimer) { clearInterval(micSilenceTimer); micSilenceTimer = null; }
+    micSilentSamples = 0;
+    micActiveSamples = 0;
+    micPausedForSilence = false;
   }
 
   // Surveille la fin (physique) des pistes du micro courant — ex. casque
@@ -3582,7 +3689,12 @@
       if (audioCtx && audioDestination) {
         micSourceNode = audioCtx.createMediaStreamSource(micStream);
         micSourceNode.connect(audioDestination);
+        ensureMicAnalyser();
+        try { micSourceNode.connect(micAnalyser); } catch (e) {}
       }
+      micPausedForSilence = false; // nouveau matériel micro : on repart sur un état "actif", pas "en pause silence"
+      micSilentSamples = 0;
+      micActiveSamples = 0;
       watchMicTracks();
       openMicSocket();
       setStatus('Micro basculé sur l\'appareil par défaut — transcription "Moi" toujours active.', 'ok');
@@ -3740,12 +3852,17 @@
       micSourceNode = null;
       sysSourceNode = null;
       if (sysStream) { sysSourceNode = audioCtx.createMediaStreamSource(sysStream); sysSourceNode.connect(destination); }
-      if (micConnected) { micSourceNode = audioCtx.createMediaStreamSource(micStream); micSourceNode.connect(destination); }
+      if (micConnected) {
+        micSourceNode = audioCtx.createMediaStreamSource(micStream);
+        micSourceNode.connect(destination);
+        ensureMicAnalyser();
+        try { micSourceNode.connect(micAnalyser); } catch (e) {}
+      }
       mediaStream = destination.stream;
 
       recordedChunks = [];
       connectDeepgramSockets();
-      if (micConnected) watchMicTracks();
+      if (micConnected) { watchMicTracks(); startMicSilenceWatch(); }
       if (sysStream) watchDisplayAudioTracks();
     } catch (e) {
       setStatus('Capture annulée ou refusée : ' + e.message, 'err');
@@ -5280,6 +5397,8 @@
   function endMeeting() {
     disarmCaptureQuestion();
     stopMeetingClock();
+    stopMicSilenceWatch();
+    micAnalyser = null;
     try { mediaRecorder && mediaRecorder.state !== 'inactive' && mediaRecorder.stop(); } catch (e) {}
     try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { displayStream && displayStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
