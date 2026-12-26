@@ -221,6 +221,8 @@
   const deepgramBalanceThresholdEl = $('deepgramBalanceThreshold');
   const checkDeepgramBalanceBtn = $('checkDeepgramBalanceBtn');
   const deepgramBalanceResultEl = $('deepgramBalanceResult');
+  const deepgramThresholdToggleBtn = $('deepgramThresholdToggleBtn');
+  const deepgramThresholdEditEl = $('deepgramThresholdEdit');
   const driveSyncBtn = $('driveSyncBtn');
   const driveSyncStatusEl = $('driveSyncStatus');
   const ragStatusEl = $('ragStatus');
@@ -1676,6 +1678,21 @@
     return 'Solde Deepgram : ' + amountTxt + (when ? ' (vérifié ' + when + ')' : '');
   }
 
+  // Couleur du bloc selon le statut : 'muted' (pas encore vérifié / config
+  // manquante), 'warn' (erreur, ou solde USD sous le seuil), 'ok' (solde
+  // correct). Remplace toute la classe plutôt que toggle pour ne jamais
+  // cumuler plusieurs statuts à la fois.
+  function setDeepgramBalanceStatusClass(status) {
+    if (deepgramBalanceResultEl) deepgramBalanceResultEl.className = 'deepgram-credit-balance ' + status;
+  }
+
+  if (deepgramThresholdToggleBtn && deepgramThresholdEditEl) {
+    deepgramThresholdToggleBtn.addEventListener('click', () => {
+      const nowHidden = deepgramThresholdEditEl.classList.toggle('hidden');
+      deepgramThresholdToggleBtn.classList.toggle('active', !nowHidden);
+    });
+  }
+
   // auto=true : appel silencieux au démarrage d'une réunion (pas d'erreur
   // affichée si rien n'est configuré, juste pas de vérification) ; auto=false
   // (bouton manuel) : affiche aussi les erreurs de configuration.
@@ -1687,6 +1704,7 @@
         deepgramBalanceResultEl.textContent = !cfg
           ? '⚠️ Configure d\'abord la synchro Google Drive (onglet 💾 Sauvegarde) pour pouvoir vérifier ton crédit Deepgram.'
           : '⚠️ Renseigne ta clé API Deepgram ci-dessus.';
+        setDeepgramBalanceStatusClass('muted');
       }
       return null;
     }
@@ -1701,18 +1719,22 @@
       data = { error: e.message };
     }
     if (deepgramBalanceResultEl) deepgramBalanceResultEl.textContent = formatDeepgramBalanceResult(data);
+    let belowThreshold = false;
     if (!data.error) {
       const threshold = parseFloat(deepgramBalanceThresholdEl.value);
       const isUsd = String(data.units || '').toLowerCase() === 'usd';
-      if (isUsd && !isNaN(threshold) && Number(data.totalBalance) < threshold) {
+      belowThreshold = isUsd && !isNaN(threshold) && Number(data.totalBalance) < threshold;
+      if (belowThreshold) {
         setStatus('⚠️ Crédit Deepgram faible : $' + Number(data.totalBalance).toFixed(2) + ' restant (seuil : $' + threshold + ').', 'warn');
       }
     }
+    setDeepgramBalanceStatusClass(data.error ? 'warn' : (belowThreshold ? 'warn' : 'ok'));
     return data;
   }
   if (checkDeepgramBalanceBtn) {
     checkDeepgramBalanceBtn.addEventListener('click', () => {
       deepgramBalanceResultEl.textContent = 'Vérification en cours...';
+      setDeepgramBalanceStatusClass('muted');
       checkDeepgramBalance(false);
     });
   }

@@ -93,41 +93,69 @@
   }
   .app-shell { display: flex; min-height: 100vh; align-items: stretch; }
   .sidebar {
-    width: 230px; flex: none; background: var(--sidebar-bg); border-right: 1px solid var(--border);
-    padding: 20px 14px; display: flex; flex-direction: column; gap: 3px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    width: 230px; flex: none; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    padding: 18px 12px; display: flex; flex-direction: column; gap: 3px;
+    /* Look "dock" moderne (26/12/2026) : fond verre dépoli comme les .panel,
+       bord droit arrondi plutôt qu'une simple ligne de séparation, légère
+       ombre portée permanente pour détacher le menu du contenu. */
+    background: linear-gradient(180deg, rgba(255,255,255,.03), transparent 10%), var(--panel-glass);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border-right: 1px solid var(--border-soft);
+    border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+    box-shadow: 4px 0 24px rgba(0,0,0,.22);
     transition: width .2s cubic-bezier(.4,0,.2,1);
   }
-  .sidebar-logo { display: flex; align-items: center; gap: 10px; padding: 6px 10px 20px; font-weight: 800; font-size: 16px; }
+  .sidebar-logo {
+    display: flex; align-items: center; gap: 10px; padding: 6px 10px 18px; margin-bottom: 8px;
+    font-weight: 800; font-size: 16px; border-bottom: 1px solid var(--border-soft);
+  }
   .sidebar-logo .logo-badge {
     width: 32px; height: 32px; border-radius: var(--radius-sm); flex: none;
     background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 4px 14px rgba(124,92,255,.35);
     display: flex; align-items: center; justify-content: center; font-size: 16px;
   }
   .sidebar .sidebar-link {
-    display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius-control);
+    display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 999px;
     background: transparent; color: var(--muted); border: none; font-size: 14px; font-weight: 500;
-    text-align: left; width: 100%; cursor: pointer; transition: background .15s ease, color .15s ease;
+    text-align: left; width: 100%; cursor: pointer; transition: background .15s ease, color .15s ease, transform .15s ease;
   }
-  .sidebar .sidebar-link:hover:not(.active) { background: var(--input-bg); color: var(--text); }
+  .sidebar .sidebar-link:hover:not(.active) { background: var(--input-bg); color: var(--text); transform: translateX(2px); }
   .sidebar .sidebar-link.active {
-    background: var(--selected-bg); color: #c9bbff; font-weight: 600;
-    border-left: 3px solid transparent;
-    border-image: linear-gradient(180deg, var(--accent), var(--accent-2)) 1;
-    padding-left: 9px;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 24%, transparent), color-mix(in srgb, var(--accent-2) 14%, transparent));
+    color: #c9bbff; font-weight: 600;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
   }
   html[data-theme="light"] .sidebar .sidebar-link.active { color: var(--accent); }
+  /* Icône en "tuile" colorée quand le lien est actif — repère visuel net
+     même replié (menu réduit aux icônes), façon dock d'app moderne. */
+  .sidebar .sidebar-link.active .sidebar-icon {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    border-radius: 7px; width: 22px; height: 22px; color: #fff;
+    box-shadow: 0 2px 8px rgba(124,92,255,.4);
+  }
   /* Sous-liens sous "⚙️ Réglages" : accès direct à chacune des 4 catégories
-     de la page Réglages, sans avoir à cliquer dedans puis sur l'onglet. */
-  .sidebar-subnav { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 2px 14px; }
+     de la page Réglages, sans avoir à cliquer dedans puis sur l'onglet.
+     Ligne verticale discrète façon "arborescence" plutôt qu'une simple
+     indentation, pour mieux les rattacher visuellement à leur parent. */
+  .sidebar-subnav {
+    display: flex; flex-direction: column; gap: 1px; margin: 2px 0 2px 25px; padding-left: 10px;
+    border-left: 1px solid var(--border-soft);
+  }
   .sidebar-sublink {
-    display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--radius-sm);
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 999px;
     background: transparent; color: var(--muted); border: none; font-size: 12.5px; font-weight: 500;
     text-align: left; width: 100%; cursor: pointer; transition: background .15s ease, color .15s ease;
   }
   .sidebar-sublink:hover:not(.active) { background: var(--input-bg); color: var(--text); }
   .sidebar-sublink.active { background: var(--selected-bg); color: #c9bbff; font-weight: 600; }
   html[data-theme="light"] .sidebar-sublink.active { color: var(--accent); }
-  .sidebar-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+  .sidebar-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 4px; }
+  .sidebar-footer button.secondary {
+    border-radius: 999px; border-color: transparent; background: transparent; box-shadow: none;
+    justify-content: flex-start; gap: 12px; padding: 9px 12px; font-size: 13px;
+  }
+  .sidebar-footer button.secondary:hover:not(:disabled) { background: var(--input-bg); }
 
   /* Menu replié/survolé (22/12/2026), demandé par Mohamed : par défaut le
      menu est réduit à une colonne d'icônes (plus de place pour le contenu à
@@ -160,8 +188,6 @@
   .sidebar.collapsed:hover .sidebar-logo,
   .sidebar.collapsed:hover .sidebar-link,
   .sidebar.collapsed:hover .sidebar-footer button { justify-content: flex-start; padding-left: 12px; padding-right: 12px; }
-  .sidebar.collapsed .sidebar-link.active { padding-left: 0; border-left-width: 0; }
-  .sidebar.collapsed:hover .sidebar-link.active { padding-left: 9px; border-left-width: 3px; }
   /* Mobile : la barre latérale passe au-dessus du contenu, en bandeau
      horizontal scrollable, plutôt que de rester figée à 230px de large
      (qui écrasait tout le reste de l'écran sur téléphone). Placé APRÈS les
@@ -532,6 +558,40 @@
   .badge.ok { background: var(--badge-ok-bg); color: var(--ok); }
   .badge.warn { background: var(--badge-warn-bg); color: var(--warn); }
   .badge.addressed { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
+  /* Carte "Crédit Deepgram" (26/12/2026) : plus de champ de seuil visible en
+     permanence — juste le solde en gros, un bouton icône pour rafraîchir et
+     un bouton icône (crayon) qui révèle le seuil en ligne, repliable comme
+     le menu latéral (.sidebar.collapsed) mais au clic plutôt qu'au survol. */
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; padding: 0; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--input-bg); color: var(--text);
+    font-size: 15px; cursor: pointer; transition: border-color .15s, background .15s, transform .15s;
+  }
+  .icon-btn:hover { border-color: var(--accent); background: var(--panel); }
+  .icon-btn:active { transform: scale(.94); }
+  .icon-btn.active { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--input-bg)); }
+  .deepgram-credit-card {
+    border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+    background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 8%, transparent), var(--input-bg) 70%);
+    margin-top: 10px;
+  }
+  .deepgram-credit-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .deepgram-credit-title { font-weight: 600; font-size: 14px; }
+  .deepgram-credit-actions { display: flex; gap: 8px; }
+  .deepgram-credit-balance { font-size: 20px; font-weight: 700; margin-top: 10px; color: var(--text); }
+  .deepgram-credit-balance.warn { color: var(--warn); }
+  .deepgram-credit-balance.ok { color: var(--ok); }
+  .deepgram-credit-balance.muted { font-size: 13px; font-weight: 500; color: var(--muted); }
+  .deepgram-credit-when { font-size: 11px; color: var(--muted); margin-top: 2px; font-weight: 400; }
+  .deepgram-threshold-edit {
+    display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px;
+    border-top: 1px dashed var(--souffleur-border);
+    max-height: 60px; opacity: 1; overflow: hidden; transition: max-height .2s ease, opacity .2s ease, margin .2s ease, padding .2s ease;
+  }
+  .deepgram-threshold-edit.hidden { max-height: 0; opacity: 0; margin-top: 0; padding-top: 0; border-top-color: transparent; }
+  .deepgram-threshold-edit label { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .deepgram-threshold-edit input { max-width: 90px; }
   .shortcut-key { display: inline-block; padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: var(--text); font-size: 11px; font-family: inherit; }
   .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--souffleur); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; margin-right: 6px; }
   @keyframes spin { to { transform: rotate(360deg); } }
