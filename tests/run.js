@@ -33,7 +33,12 @@ async function main() {
     process.stdout.write('\n== ' + spec.name + ' ==\n');
     let outcome;
     try {
-      outcome = await runPageTest({ injectScript: spec.injectScript, patchEmbeddings: !!spec.patchEmbeddings });
+      outcome = await runPageTest({
+        injectScript: spec.injectScript,
+        patchEmbeddings: !!spec.patchEmbeddings,
+        presetLocalStorage: spec.presetLocalStorage || null,
+        beforeLoadScript: spec.beforeLoadScript || null,
+      });
     } catch (e) {
       console.log('  ERREUR FATALE : ' + e.message);
       anyFail = true;

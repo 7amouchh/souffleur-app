@@ -155,7 +155,17 @@ function startStaticServer(dir) {
 //   l'IIFE. Doit, en fin de compte, affecter window.__TEST__ = { done: true, ... }
 //   (ou { done: true, error, stack } en cas d'exception).
 // patchEmbeddings : true pour les specs qui utilisent le RAG (voir plus haut).
-async function runPageTest({ injectScript, patchEmbeddings = false, timeoutMs = 20000 }) {
+// presetLocalStorage : objet { clé: valeur-string } posé dans localStorage
+//   AVANT le tout premier chargement de la page (via page.addInitScript),
+//   donc visible dès le code d'init de l'IIFE (loadConfig() au tout début).
+//   Sert à tester un comportement qui se déclenche automatiquement au
+//   chargement (ex. vérif crédit Deepgram), pour lequel injectScript arrive
+//   trop tard (il s'exécute après l'init, à la toute fin de l'IIFE).
+// beforeLoadScript : code JS (string) exécuté lui aussi avant le premier
+//   chargement de page (via addInitScript), pour mocker window.fetch (ou
+//   autre) avant que l'init de l'IIFE n'ait la moindre chance de l'appeler
+//   avec le vrai fetch du navigateur.
+async function runPageTest({ injectScript, patchEmbeddings = false, timeoutMs = 20000, presetLocalStorage = null, beforeLoadScript = null }) {
   const html = readSource();
   let js = readJsSource();
   if (patchEmbeddings) js = patchDeterministicEmbeddings(js);
@@ -173,6 +183,14 @@ async function runPageTest({ injectScript, patchEmbeddings = false, timeoutMs = 
   const browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true, args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage();
+    if (presetLocalStorage) {
+      await page.addInitScript((entries) => {
+        Object.keys(entries).forEach((k) => window.localStorage.setItem(k, entries[k]));
+      }, presetLocalStorage);
+    }
+    if (beforeLoadScript) {
+      await page.addInitScript(beforeLoadScript);
+    }
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(e.message));
     await page.goto('http://127.0.0.1:' + port + '/index.html');

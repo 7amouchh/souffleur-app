@@ -868,7 +868,7 @@
         translateEnabledEl.checked = !!cfg.translateEnabled;
         translateEnabledLiveEl.checked = !!cfg.translateEnabled;
         driveUrlEl.value = cfg.driveUrl || '';
-        deepgramBalanceThresholdEl.value = cfg.deepgramBalanceThreshold || '10';
+        deepgramBalanceThresholdEl.value = cfg.deepgramBalanceThreshold || '50';
         driveTokenEl.value = cfg.driveToken || '';
       }
     } catch (e) { /* ignore */ }
@@ -7004,6 +7004,10 @@
   renderDashboardHome();
   showStep();
   initLocalFileSync();
+  // Vérif crédit Deepgram automatique au chargement de l'app (affiche le
+  // solde sans attendre un clic sur le bouton ni le démarrage d'une
+  // réunion) ; reste silencieuse si rien n'est configuré.
+  checkDeepgramBalance(true).catch(() => {});
   window.addEventListener('online', renderGlobalStatusBar);
   window.addEventListener('offline', renderGlobalStatusBar);
   renderGlobalStatusBar();
