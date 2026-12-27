@@ -200,36 +200,44 @@
      — une vraie dock flottante d'icônes rondes, centrées, bien espacées,
      fond quasi invisible (le panneau ne réapparaît qu'au survol via la règle
      .sidebar.collapsed:hover plus haut, qui reprend la largeur normale).
-     :not(:hover) isole bien cet état du moment où la souris est dessus. */
-  .sidebar.collapsed:not(:hover) {
-    background: transparent; border-right-color: transparent; box-shadow: none;
-    align-items: center; gap: 14px; padding: 22px 0 14px;
-  }
-  .sidebar.collapsed:not(:hover) .sidebar-logo {
-    padding: 0 0 6px; margin: 0 0 6px; border-bottom: none;
-  }
-  .sidebar.collapsed:not(:hover) .sidebar-link {
-    width: 44px; height: 44px; flex: none; padding: 0;
-    border-radius: 50%; background: var(--input-bg);
-    box-shadow: inset 0 0 0 1px var(--border-soft);
-    transition: background .15s ease, transform .15s ease, box-shadow .15s ease;
-  }
-  .sidebar.collapsed:not(:hover) .sidebar-link:hover { background: var(--btn-secondary-bg); transform: scale(1.05); }
-  .sidebar.collapsed:not(:hover) .sidebar-icon { width: auto; font-size: 18px; }
-  .sidebar.collapsed:not(:hover) .sidebar-link.active {
-    background: linear-gradient(135deg, var(--accent), var(--accent-2));
-    box-shadow: 0 6px 18px rgba(124,92,255,.45);
-    transform: scale(1.08);
-  }
-  .sidebar.collapsed:not(:hover) .sidebar-link.active .sidebar-icon {
-    background: transparent; box-shadow: none; width: auto; height: auto;
-  }
-  .sidebar.collapsed:not(:hover) .sidebar-footer {
-    border-top: none; padding-top: 14px; margin-top: auto;
-    display: flex; flex-direction: column; align-items: center; gap: 10px;
-  }
-  .sidebar.collapsed:not(:hover) .sidebar-footer button.secondary {
-    width: 40px; height: 40px; border-radius: 50%; padding: 0; justify-content: center;
+     :not(:hover) isole bien cet état du moment où la souris est dessus.
+     BUG corrigé (27/12/2026) : ces règles avaient une spécificité CSS plus
+     forte que les règles mobiles plus bas (qui transforment la colonne en
+     barre horizontale), donc elles "fuyaient" sur mobile et cassaient tout
+     l'affichage (icônes rondes flottantes qui chevauchaient le contenu).
+     Enfermées dans ce @media (min-width) : elles ne s'appliquent QUE sur
+     grand écran, jamais sur le bandeau mobile défini plus bas. */
+  @media (min-width: 721px) {
+    .sidebar.collapsed:not(:hover) {
+      background: transparent; border-right-color: transparent; box-shadow: none;
+      align-items: center; gap: 14px; padding: 22px 0 14px;
+    }
+    .sidebar.collapsed:not(:hover) .sidebar-logo {
+      padding: 0 0 6px; margin: 0 0 6px; border-bottom: none;
+    }
+    .sidebar.collapsed:not(:hover) .sidebar-link {
+      width: 44px; height: 44px; flex: none; padding: 0;
+      border-radius: 50%; background: var(--input-bg);
+      box-shadow: inset 0 0 0 1px var(--border-soft);
+      transition: background .15s ease, transform .15s ease, box-shadow .15s ease;
+    }
+    .sidebar.collapsed:not(:hover) .sidebar-link:hover { background: var(--btn-secondary-bg); transform: scale(1.05); }
+    .sidebar.collapsed:not(:hover) .sidebar-icon { width: auto; font-size: 18px; }
+    .sidebar.collapsed:not(:hover) .sidebar-link.active {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      box-shadow: 0 6px 18px rgba(124,92,255,.45);
+      transform: scale(1.08);
+    }
+    .sidebar.collapsed:not(:hover) .sidebar-link.active .sidebar-icon {
+      background: transparent; box-shadow: none; width: auto; height: auto;
+    }
+    .sidebar.collapsed:not(:hover) .sidebar-footer {
+      border-top: none; padding-top: 14px; margin-top: auto;
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+    }
+    .sidebar.collapsed:not(:hover) .sidebar-footer button.secondary {
+      width: 40px; height: 40px; border-radius: 50%; padding: 0; justify-content: center;
+    }
   }
   /* Mobile : la barre latérale passe au-dessus du contenu, en bandeau
      horizontal scrollable, plutôt que de rester figée à 230px de large
