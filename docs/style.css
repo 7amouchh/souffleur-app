@@ -259,11 +259,17 @@
       overflow-x: visible; overflow-y: visible; gap: 4px; padding: 8px;
       margin: 8px 10px 0; border-radius: 999px; justify-content: space-between;
       border: 1px solid var(--border-soft);
+      /* Corrigé (27/12/2026) : sans z-index, le contenu qui défile en dessous
+         (cartes, panneaux — eux-mêmes souvent "position: relative/sticky")
+         repassait devant la capsule au scroll et la cachait. */
+      z-index: 40;
+      background: var(--panel-glass);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
     }
     .sidebar.collapsed, .sidebar.collapsed:hover {
       width: auto; height: auto; position: sticky; flex-direction: row;
       overflow-x: visible; overflow-y: visible; gap: 4px; padding: 8px;
-      box-shadow: 0 8px 24px rgba(0,0,0,.28);
+      box-shadow: 0 8px 24px rgba(0,0,0,.28); z-index: 40;
     }
     .sidebar-logo, .sidebar-footer, .sidebar-subnav, .sidebar-search { display: none; }
     /* Icônes seules, réparties à égalité (flex:1) : plus de texte, plus de
