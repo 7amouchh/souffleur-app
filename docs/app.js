@@ -253,10 +253,14 @@
     const icon = themeToggleBtn.querySelector('.sidebar-icon');
     const label = themeToggleBtn.querySelector('.sidebar-label');
     if (icon && label) {
-      icon.textContent = theme === 'light' ? '🌙' : '☀️';
+      icon.innerHTML = theme === 'light'
+        ? '<i class="ti ti-moon" aria-hidden="true"></i>'
+        : '<i class="ti ti-sun" aria-hidden="true"></i>';
       label.textContent = theme === 'light' ? 'Sombre' : 'Clair';
     } else {
-      themeToggleBtn.textContent = theme === 'light' ? '🌙 Sombre' : '☀️ Clair';
+      themeToggleBtn.innerHTML = theme === 'light'
+        ? '<i class="ti ti-moon" aria-hidden="true"></i> Sombre'
+        : '<i class="ti ti-sun" aria-hidden="true"></i> Clair';
     }
   }
   (function initTheme() {

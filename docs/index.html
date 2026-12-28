@@ -6,7 +6,8 @@
 <title>Souffleur Web</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" />
-<link rel="stylesheet" href="style.css?v=20261228-2" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/3.31.0/tabler-icons.min.css" />
+<link rel="stylesheet" href="style.css?v=20261228-3" />
 </head>
 <body>
 <div class="app-shell">
@@ -16,21 +17,21 @@
       <input type="text" id="globalSearchInput" placeholder="🔍 Rechercher partout..." autocomplete="off" />
       <div id="globalSearchResults" class="hidden"></div>
     </div>
-    <button id="tabDashboardBtn" class="sidebar-link active"><span class="sidebar-icon">🏠</span><span class="sidebar-label">Dashboard</span></button>
-    <button id="tabMeetingBtn" class="sidebar-link"><span class="sidebar-icon">📡</span><span class="sidebar-label">Réunion</span></button>
-    <button id="tabHistoryBtn" class="sidebar-link"><span class="sidebar-icon">🗂️</span><span class="sidebar-label">Historique</span></button>
-    <button id="tabSettingsBtn" class="sidebar-link"><span class="sidebar-icon">⚙️</span><span class="sidebar-label">Réglages</span></button>
+    <button id="tabDashboardBtn" class="sidebar-link active"><span class="sidebar-icon"><i class="ti ti-home" aria-hidden="true"></i></span><span class="sidebar-label">Dashboard</span></button>
+    <button id="tabMeetingBtn" class="sidebar-link"><span class="sidebar-icon"><i class="ti ti-microphone" aria-hidden="true"></i></span><span class="sidebar-label">Réunion</span></button>
+    <button id="tabHistoryBtn" class="sidebar-link"><span class="sidebar-icon"><i class="ti ti-folder" aria-hidden="true"></i></span><span class="sidebar-label">Historique</span></button>
+    <button id="tabSettingsBtn" class="sidebar-link"><span class="sidebar-icon"><i class="ti ti-settings" aria-hidden="true"></i></span><span class="sidebar-label">Réglages</span></button>
     <div class="sidebar-subnav">
-      <button class="sidebar-sublink" type="button" data-settings-cat="essentiel"><span class="sidebar-icon">🔑</span><span class="sidebar-label">Essentiel</span></button>
-      <button class="sidebar-sublink" type="button" data-settings-cat="sauvegarde"><span class="sidebar-icon">💾</span><span class="sidebar-label">Sauvegarde</span></button>
-      <button class="sidebar-sublink" type="button" data-settings-cat="live"><span class="sidebar-icon">🎥</span><span class="sidebar-label">Pendant la réunion</span></button>
-      <button class="sidebar-sublink" type="button" data-settings-cat="connaissances"><span class="sidebar-icon">📚</span><span class="sidebar-label">Connaissances</span></button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="essentiel"><span class="sidebar-icon"><i class="ti ti-key" aria-hidden="true"></i></span><span class="sidebar-label">Essentiel</span></button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="sauvegarde"><span class="sidebar-icon"><i class="ti ti-device-floppy" aria-hidden="true"></i></span><span class="sidebar-label">Sauvegarde</span></button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="live"><span class="sidebar-icon"><i class="ti ti-video" aria-hidden="true"></i></span><span class="sidebar-label">Pendant la réunion</span></button>
+      <button class="sidebar-sublink" type="button" data-settings-cat="connaissances"><span class="sidebar-icon"><i class="ti ti-books" aria-hidden="true"></i></span><span class="sidebar-label">Connaissances</span></button>
     </div>
     <div class="sidebar-footer">
-      <button class="secondary small" id="exportAllBtn" type="button"><span class="sidebar-icon">⬇️</span><span class="sidebar-label">Tout exporter</span></button>
-      <button class="secondary small" id="changelogBtn" type="button"><span class="sidebar-icon">ℹ️</span><span class="sidebar-label">Nouveautés</span></button>
+      <button class="secondary small" id="exportAllBtn" type="button"><span class="sidebar-icon"><i class="ti ti-download" aria-hidden="true"></i></span><span class="sidebar-label">Tout exporter</span></button>
+      <button class="secondary small" id="changelogBtn" type="button"><span class="sidebar-icon"><i class="ti ti-info-circle" aria-hidden="true"></i></span><span class="sidebar-label">Nouveautés</span></button>
       <div id="changelogPopover" class="hidden"></div>
-      <button class="secondary small" id="themeToggleBtn" type="button"><span class="sidebar-icon">☀️</span><span class="sidebar-label">Clair</span></button>
+      <button class="secondary small" id="themeToggleBtn" type="button"><span class="sidebar-icon"><i class="ti ti-sun" aria-hidden="true"></i></span><span class="sidebar-label">Clair</span></button>
     </div>
   </nav>
   <div class="main-area">
