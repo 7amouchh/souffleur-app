@@ -1743,6 +1743,30 @@
     });
   }
 
+  // Un WebSocket qui échoue à la connexion ne donne jamais de détail côté
+  // navigateur (ni code HTTP, ni message du serveur) : impossible de
+  // distinguer "clé invalide" de "crédit épuisé" rien qu'avec l'event
+  // onerror. On affiche d'abord le message générique, puis on vérifie le
+  // solde Deepgram en tâche de fond (déjà possible hors CORS via Apps
+  // Script, voir checkDeepgramBalance) pour préciser la vraie cause dès
+  // qu'on la connaît, sans bloquer l'affichage de l'erreur initiale.
+  async function reportDeepgramConnError(label) {
+    setStatus('Erreur de connexion Deepgram, ' + label + ' (vérifie la clé API).', 'err');
+    let data;
+    try { data = await checkDeepgramBalance(true); } catch (e) { return; }
+    if (!data || data.error) return;
+    const isUsd = String(data.units || '').toLowerCase() === 'usd';
+    if (isUsd && Number(data.totalBalance) <= 0) {
+      setStatus('Erreur de connexion Deepgram, ' + label + ' : crédit épuisé (solde $' + Number(data.totalBalance).toFixed(2) + ').', 'err');
+    } else {
+      const threshold = parseFloat(deepgramBalanceThresholdEl.value);
+      const belowThreshold = isUsd && !isNaN(threshold) && Number(data.totalBalance) < threshold;
+      if (!belowThreshold) {
+        setStatus('Erreur de connexion Deepgram, ' + label + ' — clé et crédit OK, probablement un souci réseau/Deepgram passager (réessaie).', 'err');
+      }
+    }
+  }
+
   const DRIVE_CHUNK_SIZE = 1800;
   // extraParams (optionnel) : paramètres supplémentaires pour choisir la
   // destination côté script, ex. { folder: 'standard', discussion: 'NAO / CV' }
@@ -3657,7 +3681,7 @@
         handleTranscript(text, !!msg.is_final, alt.confidence, resolveSpeakerKey(idx));
       } catch (e) { /* ignore non-JSON frames */ }
     };
-    wsSys.onerror = () => { setStatus('Erreur de connexion Deepgram, son système (vérifie la clé API).', 'err'); updateListeningIndicator(); };
+    wsSys.onerror = () => { reportDeepgramConnError('son système'); updateListeningIndicator(); };
     wsSys.onclose = () => {
       // Pas d'avertissement si c'est nous qui avons fermé volontairement le
       // socket pour cause de silence prolongé (voir pauseSysSocketForSilence).
@@ -3700,7 +3724,7 @@
         handleTranscript(text, !!msg.is_final, alt.confidence, micIsMe ? 'me' : 'micOther');
       } catch (e) { /* ignore non-JSON frames */ }
     };
-    wsMic.onerror = () => { setStatus('Erreur de connexion Deepgram, micro (vérifie la clé API).', 'err'); updateListeningIndicator(); };
+    wsMic.onerror = () => { reportDeepgramConnError('micro'); updateListeningIndicator(); };
     wsMic.onclose = () => {
       // Pas d'avertissement si c'est nous qui avons fermé volontairement le
       // socket pour cause de silence prolongé (voir pauseMicSocketForSilence) :
