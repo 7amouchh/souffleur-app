@@ -1761,9 +1761,13 @@
         '&mode=write&name=' + encodeURIComponent(name) +
         '&part=' + i + '&total=' + chunks.length +
         '&text=' + encodeURIComponent(chunks[i]) + extra;
+      // Config.json a grossi (CV, lettres de motivation, transcriptions...) :
+      // ~60 Ko = une trentaine de tranches envoyées l'une après l'autre. Sur
+      // une connexion mobile, un seul raté sur 30+ suffisait à faire échouer
+      // toute la synchro. Plus de tentatives + attente plus longue (28/12/2026).
       let ok = false, lastErr = null;
-      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
-        if (attempt > 0) await new Promise((r) => setTimeout(r, attempt * 2000));
+      for (let attempt = 0; attempt < 5 && !ok; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, attempt * 2500));
         try {
           const res = await fetch(cfg.url + q);
           if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -6440,14 +6444,19 @@
       (lfsFileHandle ? '💾 Fichier connecté' : '💾 Non connecté') + '</span>'
     );
     const unifiedClass = unifiedSyncState === 'ok' ? 'ok' : (unifiedSyncState === 'checking' ? 'warn' : 'err');
+    // Le détail de l'erreur (unifiedSyncLastError) n'était affiché que dans
+    // l'attribut title (infobulle au survol) : invisible sur mobile, qui
+    // n'a pas de survol. Corrigé (28/12/2026) : on l'affiche directement
+    // dans le texte de la pastille (tronqué), visible au tap comme au clic.
+    const shortErr = unifiedSyncLastError ? (unifiedSyncLastError.length > 60 ? unifiedSyncLastError.slice(0, 60) + '…' : unifiedSyncLastError) : '';
     const unifiedLabel = unifiedSyncState === 'ok' ? '🟢 Drive synchronisé'
       : unifiedSyncState === 'checking' ? '🟡 Drive : connexion...'
-      : unifiedSyncState === 'error' ? '🔴 Drive : erreur de synchro'
+      : unifiedSyncState === 'error' ? '🔴 Drive : erreur de synchro' + (shortErr ? ' (' + shortErr + ')' : '')
       : '🔴 Drive non connecté';
     chips.push(
       '<span class="status-chip ' + unifiedClass + '" title="' +
       escapeHtml(unifiedSyncState === 'error' ? unifiedSyncLastError : 'Synchro unifiée (config, clés API, historique, audio) avec le dossier Drive') +
-      '">' + unifiedLabel + '</span>'
+      '">' + escapeHtml(unifiedLabel) + '</span>'
     );
     chips.push(
       '<span class="status-chip ' + (aiActive ? 'ok' : 'warn') + '">' +
