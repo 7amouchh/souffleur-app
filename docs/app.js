@@ -6975,13 +6975,27 @@
     LFS_KEYS.forEach((k) => { const v = localStorage.getItem(k); if (v !== null) data[k] = v; });
     return data;
   }
+  // Un envoi complet (34 tranches sur un gros config.json) peut prendre
+  // plusieurs secondes. Si une autre modif locale redéclenche un envoi
+  // pendant que le précédent tourne encore, les deux écrivaient en même
+  // temps sur le même fichier Drive et le corrompaient (coupure en plein
+  // milieu d'une chaîne JSON, à une position différente à chaque fois) :
+  // bug réel trouvé le 28/12/2026. Un seul envoi à la fois désormais ; un
+  // déclenchement pendant qu'un envoi tourne est simplement rejoué juste
+  // après, jamais en parallèle.
+  let unifiedPushInFlight = false;
+  let unifiedPushPending = false;
   async function unifiedPushConfig() {
     const cfg = driveConfig();
     if (!cfg) { setUnifiedSyncState('off'); return; }
+    if (unifiedPushInFlight) { unifiedPushPending = true; return; }
+    unifiedPushInFlight = true;
     try {
       await uploadTextToDrive('config.json', JSON.stringify(unifiedSyncData()), { folder: 'config_rag' });
       setUnifiedSyncState('ok');
     } catch (e) { setUnifiedSyncState('error', e.message); }
+    unifiedPushInFlight = false;
+    if (unifiedPushPending) { unifiedPushPending = false; unifiedPushConfig(); }
   }
   function scheduleUnifiedPush() {
     if (!driveConfig()) return;
