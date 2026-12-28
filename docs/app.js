@@ -3936,6 +3936,31 @@
   }
 
   let micReacquiring = false;
+  let micReacquireRetryTimer = null;
+  let micReacquireAttempts = 0;
+  // Si la récupération auto du micro échoue (OS n'a pas encore relâché le
+  // périphérique, tab en arrière-plan, etc.), on ne doit JAMAIS abandonner
+  // en silence pour le reste de la réunion : on retente avec un backoff,
+  // indéfiniment tant que la réunion est en cours. Avant ce correctif,
+  // un seul échec de reacquireMic() laissait le micro mort jusqu'à la fin
+  // (le son système, lui, continuait normalement — d'où l'impression que
+  // "ça capte au début puis plus rien").
+  const MIC_REACQUIRE_RETRY_DELAYS_MS = [2000, 5000, 10000, 20000];
+  function clearMicReacquireRetry() {
+    if (micReacquireRetryTimer) { clearTimeout(micReacquireRetryTimer); micReacquireRetryTimer = null; }
+    micReacquireAttempts = 0;
+  }
+  function scheduleMicReacquireRetry(reason) {
+    if (liveView.classList.contains('hidden')) return; // réunion déjà terminée, rien à faire
+    if (micReacquireRetryTimer) return; // une tentative est déjà programmée
+    const idx = Math.min(micReacquireAttempts, MIC_REACQUIRE_RETRY_DELAYS_MS.length - 1);
+    const delay = MIC_REACQUIRE_RETRY_DELAYS_MS[idx];
+    micReacquireAttempts++;
+    micReacquireRetryTimer = setTimeout(() => {
+      micReacquireRetryTimer = null;
+      if (!micConnected) reacquireMic(reason);
+    }, delay);
+  }
   async function reacquireMic(reason) {
     if (micReacquiring) return;
     if (liveView.classList.contains('hidden')) return; // réunion déjà terminée, rien à faire
@@ -3966,10 +3991,12 @@
       watchMicTracks();
       openMicSocket();
       setStatus('Micro basculé sur l\'appareil par défaut — transcription "Moi" toujours active.', 'ok');
+      clearMicReacquireRetry();
     } catch (e) {
       micConnected = false;
       micStream = null;
-      setStatus('Micro indisponible (' + e.message + '). La réunion continue (son système seul si actif).', 'err');
+      setStatus('Micro indisponible (' + e.message + '), nouvelle tentative automatique...', 'err');
+      scheduleMicReacquireRetry(reason);
     }
     micReacquiring = false;
   }
@@ -5678,6 +5705,7 @@
     disarmCaptureQuestion();
     stopMeetingClock();
     stopSilenceWatch();
+    clearMicReacquireRetry();
     micAnalyser = null;
     sysAnalyser = null;
     try { mediaRecorder && mediaRecorder.state !== 'inactive' && mediaRecorder.stop(); } catch (e) {}
