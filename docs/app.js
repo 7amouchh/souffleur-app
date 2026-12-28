@@ -3717,6 +3717,13 @@
       sysReconnecting = false;
       if (sysSocketErrored) {
         reportDeepgramConnError('son système');
+        // Les tentatives rapides (DG_RECONNECT_DELAYS_MS) sont épuisées, mais
+        // on n'abandonne pas pour le reste de la réunion : on repasse en état
+        // "en pause silence", ce qui fait que le prochain son détecté par
+        // sysSilenceTick() rouvrira le socket via resumeSysSocketFromSilence()
+        // (sans ça, le canal restait mort en silence jusqu'à la fin).
+        sysPausedForSilence = true;
+        sysActiveSamples = 0;
         updateListeningIndicator();
         return;
       }
@@ -3781,6 +3788,14 @@
       micReconnecting = false;
       if (micSocketErrored) {
         reportDeepgramConnError('micro');
+        // Les tentatives rapides (DG_RECONNECT_DELAYS_MS) sont épuisées, mais
+        // on n'abandonne pas pour le reste de la réunion : on repasse en état
+        // "en pause silence", ce qui fait que la prochaine parole détectée par
+        // micSilenceTick() rouvrira le socket via resumeMicSocketFromSilence()
+        // (sans ça, le canal restait mort en silence jusqu'à la fin — c'est ce
+        // qui a probablement causé "capté au début puis plus rien").
+        micPausedForSilence = true;
+        micActiveSamples = 0;
         updateListeningIndicator();
         return;
       }
