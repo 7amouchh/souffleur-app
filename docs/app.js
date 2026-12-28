@@ -3655,14 +3655,31 @@
   // Boost STT : transforme le glossaire personnel (noms propres, sigles
   // DAIJOUR type "BIDA", "Treussard", "PSTGR-662"...) en paramètres
   // "keyterm" Deepgram (Nova-3), pour que la transcription reconnaisse
-  // mieux ces termes précis. Capé à 100 (limite Deepgram), ne reprend que
-  // le terme (pas la définition).
+  // mieux ces termes précis. Ne reprend que le terme (pas la définition).
+  //
+  // BUG corrigé (28/12/2026) : la limite Deepgram n'est PAS un nombre de
+  // termes mais un nombre de MOTS au total sur tous les keyterms ("Keyterm
+  // limit exceeded. The maximum number of tokens across all keyterms is
+  // 500" — vu dans les logs Deepgram, cause du blocage total du micro et du
+  // son système ce jour-là). L'ancien code capait à 100 termes, mais un
+  // glossaire DAIJOUR plein de phrases ("Enterprise Agreement Lifecycle")
+  // et de noms complets ("Mohamed Ayadi") dépasse vite 500 MOTS avec
+  // beaucoup moins de 100 termes. On compte donc les mots un par un et on
+  // s'arrête avant la limite, plutôt que de compter les termes.
+  const DG_KEYTERM_MAX_TOKENS = 480; // 500 chez Deepgram, marge de sécurité
   function buildKeytermsParam() {
     if (!glossary.length) return '';
-    return glossary
-      .slice(0, 100)
-      .map((g) => '&keyterm=' + encodeURIComponent(g.term))
-      .join('');
+    let tokenCount = 0;
+    let params = '';
+    for (let i = 0; i < glossary.length; i++) {
+      const term = (glossary[i].term || '').trim();
+      if (!term) continue;
+      const wordCount = term.split(/\s+/).length;
+      if (tokenCount + wordCount > DG_KEYTERM_MAX_TOKENS) break;
+      tokenCount += wordCount;
+      params += '&keyterm=' + encodeURIComponent(term);
+    }
+    return params;
   }
 
   // Ouvre uniquement le socket Deepgram côté son système, sur le sysStream
