@@ -29,17 +29,19 @@ const injectScript = `
       saveGlossary();
       clearTimeout(unifiedSyncTimer); // on pousse nous-mêmes, pas besoin du push différé
 
-      let sentChunks = [];
-      window.fetch = async (url) => {
-        const u = new URL(String(url));
-        if (u.searchParams.get('mode') === 'write' && u.searchParams.get('folder') === 'config_rag') {
-          sentChunks[Number(u.searchParams.get('part'))] = u.searchParams.get('text');
-          return { ok: true, json: async () => ({ ok: true }) };
+      let pushedBody = null;
+      window.fetch = async (url, opts) => {
+        if (opts && opts.method === 'POST') {
+          const body = JSON.parse(opts.body);
+          if (body.mode === 'write' && body.folder === 'config_rag') {
+            pushedBody = body;
+            return { ok: true, json: async () => ({ ok: true }) };
+          }
         }
-        throw new Error('URL inattendue (push) : ' + url);
+        throw new Error('URL/méthode inattendue (push) : ' + url);
       };
       await unifiedPushConfig();
-      const pushedText = sentChunks.join('');
+      const pushedText = pushedBody.text;
       const pushedData = JSON.parse(pushedText);
       const pushedConfig = JSON.parse(pushedData.souffleur_web_config);
       const apiKeyIncluded = pushedConfig.groq === 'ma-cle-groq-secrete';

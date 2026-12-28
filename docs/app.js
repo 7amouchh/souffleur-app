@@ -1780,6 +1780,33 @@
     }
   }
 
+  // Envoi "en un seul bloc" (un seul POST, pas de découpage en tranches),
+  // pour config.json : réservé au backend car il nécessite le mode=write
+  // en POST + verrou (voir doPost côté Apps Script). Si deux appareils
+  // synchronisent en même temps, chaque écriture reste un bloc entier et
+  // valide (au pire la plus récente écrase l'autre) au lieu de s'entrelacer
+  // avec l'ancien envoi par petites tranches (28/12/2026).
+  async function uploadWholeToDrive(name, text, extraParams) {
+    const cfg = driveConfig();
+    if (!cfg) return;
+    const body = Object.assign(
+      { token: cfg.token, mode: 'write', name: name, part: 0, total: 1, text: text },
+      extraParams || {}
+    );
+    let ok = false, lastErr = null;
+    for (let attempt = 0; attempt < 5 && !ok; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, attempt * 2500));
+      try {
+        const res = await fetch(cfg.url, { method: 'POST', body: JSON.stringify(body) });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        if (data.ok !== true) throw new Error(data.error || 'erreur inconnue');
+        ok = true;
+      } catch (e) { lastErr = e; }
+    }
+    if (!ok) throw new Error(lastErr.message);
+  }
+
   // ---- Audio des réunions : envoi du fichier (binaire) vers le dossier
   // Drive "Souffleur - Configuration/Audio", en plus de la copie locale PC. ----
   function blobToBase64(blob) {
@@ -6991,7 +7018,7 @@
     if (unifiedPushInFlight) { unifiedPushPending = true; return; }
     unifiedPushInFlight = true;
     try {
-      await uploadTextToDrive('config.json', JSON.stringify(unifiedSyncData()), { folder: 'config_rag' });
+      await uploadWholeToDrive('config.json', JSON.stringify(unifiedSyncData()), { folder: 'config_rag' });
       setUnifiedSyncState('ok');
     } catch (e) { setUnifiedSyncState('error', e.message); }
     unifiedPushInFlight = false;

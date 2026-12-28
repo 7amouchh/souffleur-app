@@ -134,9 +134,25 @@ function doPost(e) {
   if (body.token !== TOKEN) return json_({ error: 'forbidden' });
 
   // ---- Synchro unifiée : audio (binaire, via POST) ----
-  // config.json et rag-index.json passent par mode=write (GET, par tranches,
-  // folder=config_rag) comme tout le reste : voir writeChunk_.
   if (body.mode === 'audio_upload') return writeAudio_(body);
+
+  // ---- Écriture générique en un seul POST (config.json, rag-index.json...) ----
+  // Avant le 28/12/2026, config.json partait en ~34 petites tranches par GET
+  // (voir writeChunk_), une par une. Si deux appareils synchronisaient en
+  // même temps, leurs tranches s'entrelaçaient sur le même fichier et le
+  // corrompaient (JSON coupé en plein milieu, à un endroit différent à
+  // chaque fois). Désormais tout le texte part en un seul POST (plus de
+  // découpage), et un verrou interdit à deux écritures de se chevaucher :
+  // le fichier reste toujours entier, au pire la dernière écriture gagne.
+  if (body.mode === 'write') {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+      return writeChunk_(body);
+    } finally {
+      lock.releaseLock();
+    }
+  }
 
   // ---- Comportement existant : compte rendu de réunion Daijour ----
   const name = String(body.name || '').replace(/[\\/:*?"<>|]/g, '-').slice(0, 150);
