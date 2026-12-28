@@ -3639,60 +3639,29 @@
     // FR/EN, gère un changement de langue en cours de phrase), soit forcée
     // en fr/en si le choix automatique se trompe trop souvent.
     const langParam = 'language=' + meetingLanguage;
-    const keytermParam = buildKeytermsParam();
     // utterance_end_ms : demande à Deepgram d'envoyer un vrai événement de
     // "fin de tour de parole" (UtteranceEnd) après ce délai de silence,
     // distinct des multiples "final" envoyés en cours de phrase — c'est ce
     // signal, et non plus une estimation côté client, qui dit au souffleur
     // que la question est complète (voir queueAutoTrigger plus bas).
-    const sysParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&diarize=true&utterance_end_ms=1300' + keytermParam;
-    const micParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&utterance_end_ms=1300' + keytermParam;
+    //
+    // Pas de boost "keyterm" Deepgram ici (retiré le 28/12/2026) : ça
+    // demandait d'envoyer un sous-ensemble du glossaire à chaque connexion,
+    // avec un budget de 500 tokens Deepgram au total — fragile (voir
+    // l'historique : un glossaire DAIJOUR dense en tirets/chiffres/accents
+    // dépassait vite cette limite et cassait TOUTES les connexions, micro
+    // et son système, avec l'erreur "Keyterm limit exceeded"). Le glossaire
+    // complet (sans aucune limite de taille) est de toute façon déjà utilisé
+    // ailleurs pour la reconnaissance des noms propres/sigles : dans le
+    // prompt de réponse IA pendant la réunion, et dans la passe de
+    // correction du texte après coup (voir glossaryToText(glossary) plus
+    // bas dans ce fichier). Le gain du keyterm en temps réel était marginal
+    // par rapport à ce risque de panne totale.
+    const sysParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&diarize=true&utterance_end_ms=1300';
+    const micParams = 'model=nova-3&' + langParam + '&punctuate=true&smart_format=true&interim_results=true&utterance_end_ms=1300';
 
     if (sysStream) openSysSocket(sysParams, dgKey);
     if (micConnected) openMicSocket(micParams, dgKey);
-  }
-
-  // Boost STT : transforme le glossaire personnel (noms propres, sigles
-  // DAIJOUR type "BIDA", "Treussard", "PSTGR-662"...) en paramètres
-  // "keyterm" Deepgram (Nova-3), pour que la transcription reconnaisse
-  // mieux ces termes précis. Ne reprend que le terme (pas la définition).
-  //
-  // BUG corrigé (28/12/2026) : la limite Deepgram n'est PAS un nombre de
-  // termes mais un nombre de TOKENS au total sur tous les keyterms ("Keyterm
-  // limit exceeded. The maximum number of tokens across all keyterms is
-  // 500" — vu dans les logs Deepgram, cause du blocage total du micro et du
-  // son système ce jour-là). L'ancien code capait à 100 termes seulement.
-  //
-  // Un premier correctif comptait les MOTS (séparés par des espaces), mais
-  // vérification faite (tiktoken, à titre d'approximation du tokenizer
-  // Deepgram) sur le vrai glossaire DAIJOUR de Mohamed : ses termes pleins
-  // de tirets, chiffres, slashs et accents ("GDAIUCCJ-773", "DA-03",
-  // "REC-01 / REC-02") produisent environ 2x plus de VRAIS tokens que de
-  // mots simples (877 tokens réels pour 449 "mots" sur les 210 termes du
-  // glossaire) — compter les mots sous-estimait donc largement le risque.
-  // On estime maintenant le nombre de tokens par terme à partir de sa
-  // longueur en caractères (⌈longueur / 3⌉, jamais en dessous du nombre de
-  // mots), ce qui surestime légèrement par rapport au vrai tokenizer
-  // Deepgram (marge de sécurité volontaire) plutôt que de le sous-estimer.
-  const DG_KEYTERM_MAX_TOKENS = 460; // 500 chez Deepgram, marge de sécurité
-  function estimateKeytermTokens(term) {
-    const wordCount = term.split(/\s+/).length;
-    const charEstimate = Math.ceil(term.length / 3);
-    return Math.max(wordCount, charEstimate);
-  }
-  function buildKeytermsParam() {
-    if (!glossary.length) return '';
-    let tokenCount = 0;
-    let params = '';
-    for (let i = 0; i < glossary.length; i++) {
-      const term = (glossary[i].term || '').trim();
-      if (!term) continue;
-      const estimate = estimateKeytermTokens(term);
-      if (tokenCount + estimate > DG_KEYTERM_MAX_TOKENS) break;
-      tokenCount += estimate;
-      params += '&keyterm=' + encodeURIComponent(term);
-    }
-    return params;
   }
 
   // Ouvre uniquement le socket Deepgram côté son système, sur le sysStream
@@ -3701,7 +3670,7 @@
   function openSysSocket(sysParams, dgKey) {
     if (wsSys) { try { wsSys.onclose = null; wsSys.close(); } catch (e) {} wsSys = null; }
     if (sysRecorder) { try { sysRecorder.stop(); } catch (e) {} sysRecorder = null; }
-    sysParams = sysParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true&diarize=true&utterance_end_ms=1300' + buildKeytermsParam());
+    sysParams = sysParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true&diarize=true&utterance_end_ms=1300');
     dgKey = dgKey || deepgramKeyEl.value.trim();
     if (!dgKey || !sysStream) return;
     wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
@@ -3767,7 +3736,7 @@
   function openMicSocket(micParams, dgKey) {
     if (wsMic) { try { wsMic.onclose = null; wsMic.close(); } catch (e) {} wsMic = null; }
     if (micRecorder) { try { micRecorder.stop(); } catch (e) {} micRecorder = null; }
-    micParams = micParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true&utterance_end_ms=1300' + buildKeytermsParam());
+    micParams = micParams || ('model=nova-3&language=' + meetingLanguage + '&punctuate=true&smart_format=true&interim_results=true&utterance_end_ms=1300');
     dgKey = dgKey || deepgramKeyEl.value.trim();
     if (!dgKey) return;
     wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + micParams, ['token', dgKey]);
