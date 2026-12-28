@@ -3,10 +3,20 @@
 // limit exceeded. The maximum number of tokens across all keyterms is 500"
 // (vu dans les logs Deepgram) — un glossaire DAIJOUR plein de phrases
 // ("Enterprise Agreement Lifecycle") et de noms complets ("Mohamed Ayadi")
-// dépassait 500 MOTS au total avec bien moins de 100 termes, alors que
-// l'ancien code ne limitait que le nombre de TERMES (100), pas de mots.
-// buildKeytermsParam() doit désormais compter les mots et s'arrêter avant
-// DG_KEYTERM_MAX_TOKENS (480, marge sous la limite Deepgram de 500).
+// dépassait 500 vrais tokens Deepgram avec bien moins de 100 termes, alors
+// que l'ancien code ne limitait que le nombre de TERMES (100).
+//
+// Un premier correctif comptait les mots séparés par des espaces, mais une
+// vérification avec tiktoken (approximation du tokenizer Deepgram) sur le
+// vrai glossaire de Mohamed a montré que ses termes denses en tirets,
+// chiffres et slashs ("GDAIUCCJ-773", "DA-03", "REC-01 / REC-02")
+// produisent environ 2x plus de vrais tokens que de mots simples — compter
+// les mots sous-estimait donc le risque. estimateKeytermTokens() estime
+// maintenant le nombre de tokens par ⌈longueur en caractères / 3⌉ (jamais
+// en dessous du nombre de mots), ce qui surestime légèrement par rapport au
+// vrai tokenizer plutôt que de le sous-estimer, et buildKeytermsParam()
+// s'arrête avant DG_KEYTERM_MAX_TOKENS (460, marge sous la limite Deepgram
+// de 500).
 
 const injectScript = `
   window.__TEST__ = { done: false };
@@ -61,6 +71,20 @@ const injectScript = `
       const blankSkippedParam = buildKeytermsParam();
       const blankSkippedOk = countKeyterms(blankSkippedParam) === 1 && decodedTerms(blankSkippedParam)[0] === 'OK';
 
+      // --- Cas réel qui a cassé la prod : des codes denses en tirets/chiffres
+      // (peu de "mots" au sens espace, mais beaucoup de vrais tokens une fois
+      // tokenisés). Un comptage par mots les aurait presque tous laissés
+      // passer ; l'estimation par caractères doit couper nettement plus tôt. ---
+      glossary.length = 0;
+      for (let i = 0; i < 300; i++) glossary.push({ term: 'GDAIUCCJ-' + (1000 + i) + ' / REC-0' + (i % 10) });
+      const denseParam = buildKeytermsParam();
+      const denseTerms = decodedTerms(denseParam);
+      const denseWordCount = denseTerms.reduce((sum, t) => sum + t.trim().split(/\s+/).length, 0);
+      // Avec l'ancien comptage par mots (3 mots/terme : "GDAIUCCJ-1000", "/", "REC-00"),
+      // 300 termes ne feraient que 900 mots et ne seraient coupés qu'assez tard ;
+      // l'estimation par caractères doit couper bien avant d'atteindre 300 termes.
+      const denseStoppedMuchEarlier = denseTerms.length < 150 && denseTerms.length > 0;
+
       window.__TEST__ = {
         done: true,
         emptyOk: emptyOk,
@@ -71,6 +95,9 @@ const injectScript = `
         blankSkippedOk: blankSkippedOk,
         totalWords: totalWords,
         verboseTermsCount: verboseTerms.length,
+        denseStoppedMuchEarlier: denseStoppedMuchEarlier,
+        denseTermsCount: denseTerms.length,
+        denseWordCount: denseWordCount,
       };
     } catch (e) {
       window.__TEST__ = { done: true, error: e.message, stack: e.stack };
@@ -90,6 +117,7 @@ function assert(result, pageErrors) {
   checks.push({ ok: result.verboseStoppedBeforeLimit === true, label: 'glossaire verbeux (800 mots potentiels) -> s\'arrête avant la limite de mots Deepgram', detail: 'totalWords=' + result.totalWords + ' termsKept=' + result.verboseTermsCount });
   checks.push({ ok: result.verboseKeptFirstOnes === true, label: 'les premiers termes du glossaire (prioritaires) sont conservés en premier' });
   checks.push({ ok: result.blankSkippedOk === true, label: 'un terme vide/blanc dans le glossaire est ignoré sans casser le calcul' });
+  checks.push({ ok: result.denseStoppedMuchEarlier === true, label: 'codes denses en tirets/chiffres (peu de "mots" mais beaucoup de vrais tokens) -> coupe bien avant 150 termes, pas de sous-estimation', detail: 'termsKept=' + result.denseTermsCount + ' wordCount(naïf)=' + result.denseWordCount });
   if (pageErrors && pageErrors.length) {
     checks.push({ ok: false, label: 'pas d\'erreur JS sur la page', detail: pageErrors.join('; ') });
   }

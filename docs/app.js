@@ -3658,15 +3658,28 @@
   // mieux ces termes précis. Ne reprend que le terme (pas la définition).
   //
   // BUG corrigé (28/12/2026) : la limite Deepgram n'est PAS un nombre de
-  // termes mais un nombre de MOTS au total sur tous les keyterms ("Keyterm
+  // termes mais un nombre de TOKENS au total sur tous les keyterms ("Keyterm
   // limit exceeded. The maximum number of tokens across all keyterms is
   // 500" — vu dans les logs Deepgram, cause du blocage total du micro et du
-  // son système ce jour-là). L'ancien code capait à 100 termes, mais un
-  // glossaire DAIJOUR plein de phrases ("Enterprise Agreement Lifecycle")
-  // et de noms complets ("Mohamed Ayadi") dépasse vite 500 MOTS avec
-  // beaucoup moins de 100 termes. On compte donc les mots un par un et on
-  // s'arrête avant la limite, plutôt que de compter les termes.
-  const DG_KEYTERM_MAX_TOKENS = 480; // 500 chez Deepgram, marge de sécurité
+  // son système ce jour-là). L'ancien code capait à 100 termes seulement.
+  //
+  // Un premier correctif comptait les MOTS (séparés par des espaces), mais
+  // vérification faite (tiktoken, à titre d'approximation du tokenizer
+  // Deepgram) sur le vrai glossaire DAIJOUR de Mohamed : ses termes pleins
+  // de tirets, chiffres, slashs et accents ("GDAIUCCJ-773", "DA-03",
+  // "REC-01 / REC-02") produisent environ 2x plus de VRAIS tokens que de
+  // mots simples (877 tokens réels pour 449 "mots" sur les 210 termes du
+  // glossaire) — compter les mots sous-estimait donc largement le risque.
+  // On estime maintenant le nombre de tokens par terme à partir de sa
+  // longueur en caractères (⌈longueur / 3⌉, jamais en dessous du nombre de
+  // mots), ce qui surestime légèrement par rapport au vrai tokenizer
+  // Deepgram (marge de sécurité volontaire) plutôt que de le sous-estimer.
+  const DG_KEYTERM_MAX_TOKENS = 460; // 500 chez Deepgram, marge de sécurité
+  function estimateKeytermTokens(term) {
+    const wordCount = term.split(/\s+/).length;
+    const charEstimate = Math.ceil(term.length / 3);
+    return Math.max(wordCount, charEstimate);
+  }
   function buildKeytermsParam() {
     if (!glossary.length) return '';
     let tokenCount = 0;
@@ -3674,9 +3687,9 @@
     for (let i = 0; i < glossary.length; i++) {
       const term = (glossary[i].term || '').trim();
       if (!term) continue;
-      const wordCount = term.split(/\s+/).length;
-      if (tokenCount + wordCount > DG_KEYTERM_MAX_TOKENS) break;
-      tokenCount += wordCount;
+      const estimate = estimateKeytermTokens(term);
+      if (tokenCount + estimate > DG_KEYTERM_MAX_TOKENS) break;
+      tokenCount += estimate;
       params += '&keyterm=' + encodeURIComponent(term);
     }
     return params;
