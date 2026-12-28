@@ -90,9 +90,13 @@
     if (micOpen && sysOpen) {
       label = 'À l\'écoute (micro + son système)';
     } else if (micOpen && !sysOpen) {
-      label = sysPausedForSilence ? 'À l\'écoute (micro) — son système en pause (silence)' : 'À l\'écoute (micro)';
+      label = sysReconnecting ? 'À l\'écoute (micro) — reconnexion son système en cours...'
+        : sysPausedForSilence ? 'À l\'écoute (micro) — son système en pause (silence)' : 'À l\'écoute (micro)';
     } else if (!micOpen && sysOpen) {
-      label = micPausedForSilence ? 'À l\'écoute (son système) — micro en pause (silence)' : 'À l\'écoute (son système)';
+      label = micReconnecting ? 'À l\'écoute (son système) — reconnexion micro en cours...'
+        : micPausedForSilence ? 'À l\'écoute (son système) — micro en pause (silence)' : 'À l\'écoute (son système)';
+    } else if (micReconnecting || sysReconnecting) {
+      label = 'Reconnexion Deepgram en cours...';
     } else if (micPausedForSilence || sysPausedForSilence) {
       label = 'En pause (silence) — reprend dès que quelqu\'un parle';
     } else {
@@ -3199,6 +3203,17 @@
   let sysPausedForSilence = false; // true si wsSys est fermé volontairement (silence), pas en erreur
   let sysSilentSamples = 0;
   let sysActiveSamples = 0;
+  // Reconnexion auto des sockets Deepgram sur échec (28/12/2026) : un échec
+  // de connexion WebSocket ne dit jamais pourquoi côté navigateur (voir
+  // reportDeepgramConnError) — souvent un simple accroc réseau/Deepgram
+  // passager. Plutôt que de laisser l'utilisateur relancer la réunion à la
+  // main, on retente seul quelques fois (backoff croissant) avant d'afficher
+  // l'erreur définitive. Compteurs remis à zéro dès qu'une connexion s'ouvre.
+  let DG_RECONNECT_DELAYS_MS = [1500, 3000, 6000]; // 3 tentatives, backoff croissant (let : raccourci dans les tests)
+  let micReconnectAttempts = 0;
+  let sysReconnectAttempts = 0;
+  let micReconnecting = false; // suppr. l'avertissement "connexion fermée" pendant une retentative
+  let sysReconnecting = false;
   let meetingLanguage = 'multi'; // 'multi' (auto FR/EN), 'fr' ou 'en'
   let revealedLive = false;
   let interimDivs = {}; // par speakerKey
@@ -3661,7 +3676,11 @@
     if (!dgKey || !sysStream) return;
     wsSys = new WebSocket('wss://api.deepgram.com/v1/listen?' + sysParams, ['token', dgKey]);
     wsSys.binaryType = 'arraybuffer';
-    wsSys.onopen = () => { revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); updateListeningIndicator(); };
+    let sysSocketErrored = false;
+    wsSys.onopen = () => {
+      sysReconnectAttempts = 0; sysReconnecting = false;
+      revealLiveOnce(); sysRecorder = startSourceRecorder(sysStream, wsSys); updateListeningIndicator();
+    };
     wsSys.onmessage = (evt) => {
       try {
         const msg = JSON.parse(evt.data);
@@ -3681,8 +3700,27 @@
         handleTranscript(text, !!msg.is_final, alt.confidence, resolveSpeakerKey(idx));
       } catch (e) { /* ignore non-JSON frames */ }
     };
-    wsSys.onerror = () => { reportDeepgramConnError('son système'); updateListeningIndicator(); };
+    wsSys.onerror = () => { sysSocketErrored = true; updateListeningIndicator(); };
     wsSys.onclose = () => {
+      // Un échec (pas une fermeture volontaire pour silence) : on retente
+      // seul quelques fois avant d'afficher l'erreur définitive — voir
+      // DG_RECONNECT_DELAYS_MS plus haut.
+      if (sysSocketErrored && sysReconnectAttempts < DG_RECONNECT_DELAYS_MS.length) {
+        const attemptNo = sysReconnectAttempts + 1;
+        const delay = DG_RECONNECT_DELAYS_MS[sysReconnectAttempts];
+        sysReconnectAttempts = attemptNo;
+        sysReconnecting = true;
+        setStatus('Erreur de connexion Deepgram, son système — nouvelle tentative (' + attemptNo + '/' + DG_RECONNECT_DELAYS_MS.length + ')...', 'warn');
+        updateListeningIndicator();
+        setTimeout(() => { if (sysStream) openSysSocket(sysParams, dgKey); }, delay);
+        return;
+      }
+      sysReconnecting = false;
+      if (sysSocketErrored) {
+        reportDeepgramConnError('son système');
+        updateListeningIndicator();
+        return;
+      }
       // Pas d'avertissement si c'est nous qui avons fermé volontairement le
       // socket pour cause de silence prolongé (voir pauseSysSocketForSilence).
       if (!liveView.classList.contains('hidden') && !sysPausedForSilence) {
@@ -3704,7 +3742,9 @@
     if (!dgKey) return;
     wsMic = new WebSocket('wss://api.deepgram.com/v1/listen?' + micParams, ['token', dgKey]);
     wsMic.binaryType = 'arraybuffer';
+    let micSocketErrored = false;
     wsMic.onopen = () => {
+      micReconnectAttempts = 0; micReconnecting = false;
       revealLiveOnce();
       micRecorder = startSourceRecorder(new MediaStream(micStream.getAudioTracks()), wsMic);
       updateListeningIndicator();
@@ -3724,8 +3764,27 @@
         handleTranscript(text, !!msg.is_final, alt.confidence, micIsMe ? 'me' : 'micOther');
       } catch (e) { /* ignore non-JSON frames */ }
     };
-    wsMic.onerror = () => { reportDeepgramConnError('micro'); updateListeningIndicator(); };
+    wsMic.onerror = () => { micSocketErrored = true; updateListeningIndicator(); };
     wsMic.onclose = () => {
+      // Un échec (pas une fermeture volontaire pour silence) : on retente
+      // seul quelques fois avant d'afficher l'erreur définitive — voir
+      // DG_RECONNECT_DELAYS_MS plus haut.
+      if (micSocketErrored && micReconnectAttempts < DG_RECONNECT_DELAYS_MS.length) {
+        const attemptNo = micReconnectAttempts + 1;
+        const delay = DG_RECONNECT_DELAYS_MS[micReconnectAttempts];
+        micReconnectAttempts = attemptNo;
+        micReconnecting = true;
+        setStatus('Erreur de connexion Deepgram, micro — nouvelle tentative (' + attemptNo + '/' + DG_RECONNECT_DELAYS_MS.length + ')...', 'warn');
+        updateListeningIndicator();
+        setTimeout(() => { if (micConnected) openMicSocket(micParams, dgKey); }, delay);
+        return;
+      }
+      micReconnecting = false;
+      if (micSocketErrored) {
+        reportDeepgramConnError('micro');
+        updateListeningIndicator();
+        return;
+      }
       // Pas d'avertissement si c'est nous qui avons fermé volontairement le
       // socket pour cause de silence prolongé (voir pauseMicSocketForSilence) :
       // ce n'est pas une erreur, juste une pause pour économiser du crédit.
