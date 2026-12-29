@@ -197,6 +197,11 @@ function writeChunk_(p) {
     folder = getOrCreateSubfolder_(STANDARD_ROOT_ID, discussion);
   } else if (p.folder === 'config_rag') {
     folder = getConfigFolder_();
+  } else if (p.folder === 'souffleur_qa') {
+    // Journal des questions-réponses du souffleur, séparé des notes de
+    // réunion elles-mêmes (demande de Mohamed du 29/12) — sous-dossier créé
+    // automatiquement au premier envoi, pas besoin de l'ID en dur.
+    folder = getOrCreateSubfolder_(ROOT_ID, 'Souffleur - Questions-réponses');
   } else {
     folder = DriveApp.getFolderById(REUNIONS_ID);
   }

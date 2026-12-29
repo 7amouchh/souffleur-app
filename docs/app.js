@@ -3221,6 +3221,13 @@
   let lastSuggestionAt = 0;
   let lastTriggerAt = 0;
   let finalizedLines = []; // {text, speakerKey, confidence}
+  // Journal des questions-réponses du souffleur PENDANT la réunion en cours
+  // (distinct de qaHistory, qui est une mémoire glissante inter-réunions
+  // plafonnée à 200 entrées et sans lien avec une réunion précise). Sert
+  // uniquement à inclure une section dédiée dans l'export de fin de
+  // réunion, pour que Mohamed puisse relire/analyser après coup ce que
+  // l'IA a répondu et comment elle a géré la réunion.
+  let meetingQaLog = []; // {trigger, answer, date}
   // Tableau de bord vivant : état purement dérivé des vraies données
   // (finalizedLines + dernier "pulse" IA) — réinitialisé à chaque nouvelle
   // réunion dans revealLiveOnce().
@@ -4734,6 +4741,7 @@
         });
       }
       pushQaHistory(trigger, shortText, geminiKey);
+      meetingQaLog.push({ trigger, answer: shortText, date: new Date().toISOString() });
       actionsEl.classList.remove('hidden');
     }
 
@@ -6071,6 +6079,21 @@
       '## Actions\n' + actionsSrc + '\n\n' +
       '## Transcription\n' + rawTranscript + correctedSection;
   }
+
+  // Export dédié des questions-réponses du souffleur pendant CETTE réunion,
+  // dans un fichier séparé (et un dossier Drive séparé — voir driveExtra au
+  // moment de l'envoi) de celui de la réunion elle-même : demande de Mohamed
+  // du 29/12, pour pouvoir relire après coup ce que l'IA a répondu et
+  // comment elle a géré la réunion, sans se fier à sa seule mémoire.
+  function meetingQaExportText() {
+    const topic = topicInput.value.trim() || '(sans titre)';
+    const qaSrc = meetingQaLog.map((qa, i) => {
+      const h = new Date(qa.date).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      return '### ' + (i + 1) + '. [' + h + '] ' + qa.trigger + '\n' + qa.answer;
+    }).join('\n\n');
+    return '# Questions-réponses du souffleur — ' + topic + '\n' +
+      'Date : ' + new Date().toLocaleString('fr-FR') + '\n\n' + qaSrc;
+  }
   copyForClaudeBtn.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(claudeExportText());
@@ -6248,6 +6271,13 @@
       }).catch((e) => {
         driveSyncStatusEl.textContent = 'Échec de l\'envoi de la réunion sur Drive : ' + e.message;
       });
+      // Journal des questions-réponses du souffleur : fichier et dossier Drive
+      // séparés de la réunion elle-même (dossier "Daijour/Souffleur - Questions-
+      // réponses", créé automatiquement) — seulement si l'IA a effectivement
+      // répondu à au moins une question pendant cette réunion.
+      if (meetingQaLog.length) {
+        uploadTextToDrive(baseName + '-questions-reponses.md', meetingQaExportText(), { folder: 'souffleur_qa' }).catch(() => {});
+      }
     }
 
     if (currentAudioBlob && audioDirHandle) {
@@ -6273,6 +6303,7 @@
     }
 
     finalizedLines = [];
+    meetingQaLog = [];
     recentText = '';
     recordedChunks = [];
     currentAudioBlob = null;
