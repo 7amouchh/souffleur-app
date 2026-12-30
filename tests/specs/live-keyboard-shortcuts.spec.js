@@ -3,6 +3,16 @@
 // Maj+Q (répondre au dernier passage), M (couper le micro), I (« au micro :
 // c'est moi »). Actifs uniquement pendant la réunion (revealedLive) et
 // jamais pendant une saisie de texte (input/textarea focus).
+//
+// 30/12/2026 : on simule désormais via e.key (le CARACTÈRE produit, qui
+// respecte la disposition clavier active), pas via e.code (la position
+// PHYSIQUE sur un clavier QWERTY de référence, quelle que soit la
+// disposition réelle). Mohamed est sur un clavier AZERTY : la touche
+// imprimée "Q" y est physiquement à la position de "A" sur QWERTY, donc
+// e.code valait 'KeyA' et jamais 'KeyQ' quand il appuyait dessus — le
+// raccourci ne se déclenchait jamais. e.key, lui, vaut bien 'q' quelle que
+// soit la disposition, d'où le changement du code applicatif (voir le
+// gestionnaire keydown) et de cette simulation.
 
 const injectScript = `
   window.__TEST__ = { done: false };
@@ -27,29 +37,36 @@ const injectScript = `
       micIsMeBtn.addEventListener('click', () => calls.micIsMe++);
 
       function setActive(el) { Object.defineProperty(document, 'activeElement', { value: el, configurable: true }); }
-      function press(code, shiftKey) {
-        document.dispatchEvent(new KeyboardEvent('keydown', { code, shiftKey: !!shiftKey, bubbles: true, cancelable: true }));
+      // key = le caractère réellement produit (respecte la disposition active,
+      // AZERTY ou QWERTY) ; code = la position physique QWERTY de référence,
+      // volontairement DIFFÉRENTE ici pour prouver que seul e.key compte
+      // désormais (un clavier AZERTY enverrait par ex. code:'KeyA' pour la
+      // touche imprimée "Q", ce que ce 'codeDecoy' simule).
+      function press(key, shiftKey, codeDecoy) {
+        document.dispatchEvent(new KeyboardEvent('keydown', {
+          key, code: codeDecoy || 'KeyA', shiftKey: !!shiftKey, bubbles: true, cancelable: true,
+        }));
       }
 
       // --- les 5 raccourcis déclenchent le bon bouton pendant la réunion ---
       setActive(document.body);
-      press('Space');
-      press('KeyQ', false);
-      press('KeyQ', true);
-      press('KeyM');
-      press('KeyI');
+      press(' ', false, 'Space');
+      press('q', false);
+      press('Q', true); // Maj+Q : Shift fait passer e.key en majuscule, géré via .toLowerCase()
+      press('m', false);
+      press('i', false);
       const allFiredOnce = calls.pause === 1 && calls.capture === 1 && calls.answerLast === 1 && calls.mute === 1 && calls.micIsMe === 1;
 
       // --- garde-fou : ignoré si le focus est dans un champ texte ---
       const input = document.getElementById('freeChatInput');
       setActive(input);
-      press('KeyM');
+      press('m', false);
       const ignoredWhileTyping = calls.mute === 1; // pas de 2e appel
 
       // --- garde-fou : ignoré hors écran de réunion live ---
       setActive(document.body);
       revealedLive = false;
-      press('KeyI');
+      press('i', false);
       const ignoredWhenNotLive = calls.micIsMe === 1; // pas de 2e appel
 
       window.__TEST__ = { done: true, allFiredOnce: allFiredOnce, ignoredWhileTyping: ignoredWhileTyping, ignoredWhenNotLive: ignoredWhenNotLive };

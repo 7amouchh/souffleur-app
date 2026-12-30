@@ -1318,33 +1318,38 @@
     const tag = el && el.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el && el.isContentEditable)) return;
     const click = (btn) => { if (btn && !btn.disabled && btn.offsetParent !== null) btn.click(); };
-    switch (e.code) {
-      case 'Space':
-        e.preventDefault(); // sinon la page défile
-        // souffleurPauseBtn partage l'onglet "dashboard" avec le Dashboard
-        // (voir index.html) : il peut être masqué par un autre onglet actif.
-        if (typeof showLiveTab === 'function') showLiveTab('dashboard');
-        click(souffleurPauseBtn);
-        break;
-      case 'KeyQ':
-        e.preventDefault();
-        // Bascule d'abord sur l'onglet Dashboard (où vit la carte Souffleur
-        // IA) : sinon, avec les vrais onglets (29/12/2026), ce bouton peut
-        // être masqué par un autre onglet actif et le clic ci-dessous ne
-        // ferait rien (voir showLiveTab plus haut et
-        // live-keyboard-shortcuts.spec.js).
-        if (typeof showLiveTab === 'function') showLiveTab('dashboard');
-        if (e.shiftKey) click(answerLastBtn); // Maj+Q : répondre au dernier passage déjà dit
-        else click(captureQuestionBtn); // Q : capter la prochaine phrase comme question
-        break;
-      case 'KeyM':
-        e.preventDefault();
-        click(muteMicBtn);
-        break;
-      case 'KeyI':
-        e.preventDefault();
-        click(micIsMeBtn);
-        break;
+    // 30/12/2026 : on se basait sur e.code ('KeyQ'/'KeyM'/'KeyI'), qui reflète
+    // la position PHYSIQUE de la touche sur un clavier QWERTY de référence,
+    // quelle que soit la disposition active. Sur un clavier AZERTY (Mohamed),
+    // la touche physiquement imprimée "Q" est ailleurs : elle envoie
+    // e.code === 'KeyA', pas 'KeyQ' — donc appuyer sur la touche "Q" du
+    // clavier ne déclenchait jamais rien. e.key, lui, respecte la disposition
+    // active (il vaut bien 'q' quand on appuie sur la touche imprimée "Q",
+    // AZERTY ou QWERTY), donc c'est lui qu'il faut lire pour un raccourci
+    // mnémotechnique basé sur une lettre.
+    const key = (e.key || '').toLowerCase();
+    if (e.code === 'Space' || key === ' ') {
+      e.preventDefault(); // sinon la page défile
+      // souffleurPauseBtn partage l'onglet "dashboard" avec le Dashboard
+      // (voir index.html) : il peut être masqué par un autre onglet actif.
+      if (typeof showLiveTab === 'function') showLiveTab('dashboard');
+      click(souffleurPauseBtn);
+    } else if (key === 'q') {
+      e.preventDefault();
+      // Bascule d'abord sur l'onglet Dashboard (où vit la carte Souffleur
+      // IA) : sinon, avec les vrais onglets (29/12/2026), ce bouton peut
+      // être masqué par un autre onglet actif et le clic ci-dessous ne
+      // ferait rien (voir showLiveTab plus haut et
+      // live-keyboard-shortcuts.spec.js).
+      if (typeof showLiveTab === 'function') showLiveTab('dashboard');
+      if (e.shiftKey) click(answerLastBtn); // Maj+Q : répondre au dernier passage déjà dit
+      else click(captureQuestionBtn); // Q : capter la prochaine phrase comme question
+    } else if (key === 'm') {
+      e.preventDefault();
+      click(muteMicBtn);
+    } else if (key === 'i') {
+      e.preventDefault();
+      click(micIsMeBtn);
     }
   });
   async function askFreeQuestion() {
@@ -3313,7 +3318,12 @@
   let meetingStartedAt = 0;
   let recordingStartedAt = 0;
   let lastNetworkErrorAt = 0;
-  function markNetworkIssue() { lastNetworkErrorAt = Date.now(); renderGlobalStatusBar(); }
+  let lastNetworkErrorProvider = '';
+  function markNetworkIssue(provider) {
+    lastNetworkErrorAt = Date.now();
+    lastNetworkErrorProvider = provider || '';
+    renderGlobalStatusBar();
+  }
   // Fournisseur IA qui a VRAIMENT répondu à la dernière question (distinct de
   // "IA active" ci-dessous, qui ne reflétait que l'ordre de priorité des clés
   // configurées) — mis à jour uniquement sur un succès confirmé (texte reçu),
@@ -5382,6 +5392,7 @@
     return withRetry(async () => {
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
+        signal: providerTimeoutSignal(),
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
         body: JSON.stringify({
           model: GROQ_MODEL_DETAIL,
@@ -5410,6 +5421,7 @@
     return withRetry(async () => {
       const res = await fetch('https://api.cohere.com/v2/chat', {
         method: 'POST',
+        signal: providerTimeoutSignal(),
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
         body: JSON.stringify({
           model: COHERE_MODEL,
@@ -5440,6 +5452,7 @@
     return withRetry(async () => {
       const res = await fetch('https://api.sambanova.ai/v1/chat/completions', {
         method: 'POST',
+        signal: providerTimeoutSignal(),
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
         body: JSON.stringify({
           model: SAMBANOVA_MODEL,
@@ -5466,6 +5479,7 @@
     return withRetry(async () => {
       const res = await fetch('https://api.meta.ai/v1/chat/completions', {
         method: 'POST',
+        signal: providerTimeoutSignal(),
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
         body: JSON.stringify({
           model: MUSE_MODEL,
@@ -5579,6 +5593,7 @@
     return withRetry(async () => {
       const res = await fetch((baseUrl || FALLBACK_DEFAULT_BASE_URL).replace(/\/$/, '') + '/chat/completions', {
         method: 'POST',
+        signal: providerTimeoutSignal(),
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
         body: JSON.stringify({
           model: model || FALLBACK_DEFAULT_MODEL,
@@ -5635,6 +5650,7 @@
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(key),
         {
           method: 'POST',
+          signal: providerTimeoutSignal(),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
         }
@@ -5848,30 +5864,53 @@
   // Si Groq a déjà commencé à répondre (au moins un morceau reçu) puis
   // échoue en cours de route, on ne bascule pas sur Gemini pour éviter de
   // mélanger un début de réponse Groq avec une suite Gemini.
+  // 30/12/2026 : chaque fournisseur avait un temps d'attente illimité — si un
+  // seul était lent/bloqué (réseau capricieux, serveur qui ne répond pas),
+  // toute la chaîne de secours (jusqu'à 6 fournisseurs) pouvait traîner
+  // longtemps avant d'arriver au bon. PROVIDER_TIMEOUT_MS plafonne chaque
+  // tentative individuelle : passé ce délai, on abandonne ce fournisseur et
+  // on passe au suivant, au lieu d'attendre indéfiniment.
+  const PROVIDER_TIMEOUT_MS = 12000;
+  function providerTimeoutSignal() {
+    return (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(PROVIDER_TIMEOUT_MS) : undefined;
+  }
+  // Décrit l'erreur d'un fournisseur en une ligne courte et lisible, pour le
+  // diagnostic final si TOUTE la chaîne échoue (voir plus bas).
+  function describeProviderError(e) {
+    if (!e) return 'erreur inconnue';
+    if (e.name === 'AbortError' || /aborted|timeout/i.test(e.message || '')) return 'pas de réponse (délai dépassé)';
+    if (e instanceof TypeError) return 'réseau indisponible';
+    return (e.message || String(e)).slice(0, 160);
+  }
   async function raceStream(groqKey, geminiKey, prompt, groqModel, onDelta) {
     let gotAnyChunk = false;
+    const attempts = []; // { provider, reason } pour CHAQUE fournisseur réellement tenté (clé présente)
     if (groqKey) {
       bumpApiUsage('groq');
       try {
-        await streamGroq(groqKey, prompt, groqModel, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
+        await streamGroq(groqKey, prompt, groqModel, providerTimeoutSignal(), (delta) => { gotAnyChunk = true; onDelta(delta); });
         if (gotAnyChunk) { markProviderUsed('groq'); return; }
         // Groq a répondu sans erreur mais sans aucun texte (réponse vide,
         // filtrée...) : on tente quand même Gemini au lieu d'abandonner.
+        attempts.push({ provider: 'Groq', reason: 'réponse vide' });
       } catch (e) {
-        if (e instanceof TypeError) markNetworkIssue(); // échec réseau (pas une erreur HTTP de l'API)
+        if (e instanceof TypeError) markNetworkIssue('Groq'); // échec réseau (pas une erreur HTTP de l'API)
         if (gotAnyChunk) throw e;
+        attempts.push({ provider: 'Groq', reason: describeProviderError(e) });
         // Groq a échoué avant toute réponse : on tente Gemini en secours.
       }
     }
     if (geminiKey) {
       bumpApiUsage('gemini');
       try {
-        await streamGemini(geminiKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
+        await streamGemini(geminiKey, prompt, providerTimeoutSignal(), (delta) => { gotAnyChunk = true; onDelta(delta); });
         if (gotAnyChunk) { markProviderUsed('gemini'); return; }
+        attempts.push({ provider: 'Gemini', reason: 'réponse vide' });
         // Pareil : Gemini a répondu vide, on tente le dernier recours.
       } catch (e) {
-        if (e instanceof TypeError) markNetworkIssue();
+        if (e instanceof TypeError) markNetworkIssue('Gemini');
         if (gotAnyChunk) throw e;
+        attempts.push({ provider: 'Gemini', reason: describeProviderError(e) });
         // Gemini a aussi échoué avant toute réponse : on tente Cohere.
       }
     }
@@ -5879,12 +5918,14 @@
     if (cohereKey) {
       bumpApiUsage('cohere');
       try {
-        await streamCohere(cohereKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
+        await streamCohere(cohereKey, prompt, providerTimeoutSignal(), (delta) => { gotAnyChunk = true; onDelta(delta); });
         if (gotAnyChunk) { markProviderUsed('cohere'); return; }
+        attempts.push({ provider: 'Cohere', reason: 'réponse vide' });
         // Pareil : Cohere a répondu vide, on tente le dernier recours.
       } catch (e) {
-        if (e instanceof TypeError) markNetworkIssue();
+        if (e instanceof TypeError) markNetworkIssue('Cohere');
         if (gotAnyChunk) throw e;
+        attempts.push({ provider: 'Cohere', reason: describeProviderError(e) });
         // Cohere a aussi échoué avant toute réponse : on tente SambaNova.
       }
     }
@@ -5892,12 +5933,14 @@
     if (sambanovaKey) {
       bumpApiUsage('sambanova');
       try {
-        await streamSambaNova(sambanovaKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
+        await streamSambaNova(sambanovaKey, prompt, providerTimeoutSignal(), (delta) => { gotAnyChunk = true; onDelta(delta); });
         if (gotAnyChunk) { markProviderUsed('sambanova'); return; }
+        attempts.push({ provider: 'SambaNova', reason: 'réponse vide' });
         // Pareil : SambaNova a répondu vide, on tente le dernier recours.
       } catch (e) {
-        if (e instanceof TypeError) markNetworkIssue();
+        if (e instanceof TypeError) markNetworkIssue('SambaNova');
         if (gotAnyChunk) throw e;
+        attempts.push({ provider: 'SambaNova', reason: describeProviderError(e) });
         // SambaNova a aussi échoué avant toute réponse : on tente Muse Spark.
       }
     }
@@ -5905,12 +5948,14 @@
     if (museKey) {
       bumpApiUsage('muse');
       try {
-        await streamMuse(museKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
+        await streamMuse(museKey, prompt, providerTimeoutSignal(), (delta) => { gotAnyChunk = true; onDelta(delta); });
         if (gotAnyChunk) { markProviderUsed('muse'); return; }
+        attempts.push({ provider: 'Muse Spark', reason: 'réponse vide' });
         // Pareil : Muse Spark a répondu vide, on tente le dernier recours.
       } catch (e) {
-        if (e instanceof TypeError) markNetworkIssue();
+        if (e instanceof TypeError) markNetworkIssue('Muse Spark');
         if (gotAnyChunk) throw e;
+        attempts.push({ provider: 'Muse Spark', reason: describeProviderError(e) });
         // Muse Spark a aussi échoué avant toute réponse : dernier recours, la
         // clé perso (6ᵉ fournisseur), si elle est renseignée.
       }
@@ -5919,13 +5964,23 @@
     if (fbKey) {
       bumpApiUsage('fallback');
       try {
-        await streamFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt, undefined, onDelta);
-        markProviderUsed('fallback');
+        await streamFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt, providerTimeoutSignal(), (delta) => { gotAnyChunk = true; onDelta(delta); });
+        if (gotAnyChunk) { markProviderUsed('fallback'); return; }
+        attempts.push({ provider: '6ᵉ fournisseur (perso)', reason: 'réponse vide' });
       } catch (e) {
-        if (e instanceof TypeError) markNetworkIssue();
-        throw e;
+        if (e instanceof TypeError) markNetworkIssue('6ᵉ fournisseur (perso)');
+        attempts.push({ provider: '6ᵉ fournisseur (perso)', reason: describeProviderError(e) });
       }
     }
+    // Tous les fournisseurs CONFIGURÉS ont été tentés sans succès : plutôt que
+    // de revenir silencieusement sans rien (l'appelant affichait alors le
+    // message générique et trompeur "renseigne une clé Groq ou Gemini" même
+    // quand 5-6 clés étaient bien renseignées), on remonte le détail de ce
+    // qui a échoué pour chacun, pour un vrai diagnostic affichable.
+    if (attempts.length) {
+      throw new Error(attempts.map((a) => a.provider + ' (' + a.reason + ')').join(' · '));
+    }
+    // Vraiment aucune clé configurée nulle part : le message générique reste pertinent.
   }
 
   // Au-delà d'un certain rythme de questions, Groq peut renvoyer une erreur
@@ -6900,9 +6955,23 @@
     const online = navigator.onLine;
     const recentNetIssue = Date.now() - lastNetworkErrorAt < 60000;
     let connLabel = '🌐 Connexion OK', connClass = 'ok';
+    // 30/12/2026 : ce chip ne disait pas CE QUI avait échoué, juste "problème
+    // de connexion API" — illisible pour Mohamed. Il ne signale d'ailleurs
+    // qu'un échec RÉSEAU (TypeError, ex. DNS/Wi-Fi coupé) sur un des
+    // fournisseurs, jamais une erreur HTTP normale (clé invalide, quota
+    // dépassé...) : la chaîne de secours (Groq→Gemini→Cohere→SambaNova→
+    // Muse→perso, voir raceStream) bascule déjà automatiquement sur le
+    // fournisseur suivant dans tous ces cas, donc ce n'est pas bloquant en
+    // soi — mais Mohamed doit pouvoir voir lequel a eu un souci réseau.
+    let connTitle = 'État de la connexion réseau et des derniers appels IA';
     if (!online) { connLabel = '🔌 Hors ligne'; connClass = 'warn'; }
-    else if (recentNetIssue) { connLabel = '⚠️ Problème de connexion API'; connClass = 'warn'; }
-    chips.push('<span class="status-chip ' + connClass + '" title="État de la connexion réseau et des derniers appels IA">' + connLabel + '</span>');
+    else if (recentNetIssue) {
+      connLabel = '⚠️ ' + (lastNetworkErrorProvider || 'un fournisseur') + ' injoignable';
+      connClass = 'warn';
+      connTitle = 'Échec réseau (pas une erreur de clé/quota) sur ' + (lastNetworkErrorProvider || 'un fournisseur') +
+        ' il y a moins d\'1 min — l\'appli bascule automatiquement sur le fournisseur suivant, ce n\'est pas bloquant.';
+    }
+    chips.push('<span class="status-chip ' + connClass + '" title="' + connTitle + '">' + connLabel + '</span>');
     const usage = loadApiUsage();
     chips.push(
       '<span class="status-chip" title="Nombre de requêtes IA envoyées aujourd\'hui (indicatif, pas un quota exact)">' +
