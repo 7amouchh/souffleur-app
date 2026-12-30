@@ -54,7 +54,7 @@ const injectScript = `
       // visible dès l'ouverture de liveHelpDetails, pas besoin d'être en live) ---
       const helpBlock = document.getElementById('liveHelpDetails');
       const helpHtml = helpBlock ? helpBlock.innerHTML : '';
-      const shortcutsLegendPresent = (helpHtml.match(/class="shortcut-key"/g) || []).length === 6; // Espace, Q, Maj, Q, M, I
+      const shortcutsLegendPresent = (helpHtml.match(/class="shortcut-key"/g) || []).length === 5; // Espace, Q, R, M, I (30/12/2026 : Maj+Q remplacé par R, raccourci direct à une touche)
 
       window.__TEST__ = {
         done: true,

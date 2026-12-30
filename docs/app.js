@@ -1344,6 +1344,13 @@
       if (typeof showLiveTab === 'function') showLiveTab('dashboard');
       if (e.shiftKey) click(answerLastBtn); // Maj+Q : répondre au dernier passage déjà dit
       else click(captureQuestionBtn); // Q : capter la prochaine phrase comme question
+    } else if (key === 'r') {
+      // 30/12/2026 : Mohamed trouve Maj+Q peu pratique à déclencher en pleine
+      // réunion (deux touches à viser en même temps) — raccourci direct à une
+      // seule touche, en plus de Maj+Q (qui reste disponible).
+      e.preventDefault();
+      if (typeof showLiveTab === 'function') showLiveTab('dashboard');
+      click(answerLastBtn);
     } else if (key === 'm') {
       e.preventDefault();
       click(muteMicBtn);
@@ -5557,13 +5564,15 @@
         catch (e) { lastErr = e; console.warn('Cohere a échoué, on bascule sur le fournisseur suivant :', e.message); }
       }
     }
-    if (!answer) {
-      const sambanovaKey = sambanovaKeyEl.value.trim();
-      if (sambanovaKey) {
-        try { answer = await askSambaNova(sambanovaKey, prompt); if (answer) markProviderUsed('sambanova'); }
-        catch (e) { lastErr = e; console.warn('SambaNova a échoué, on bascule sur le fournisseur suivant :', e.message); }
-      }
-    }
+    // 30/12/2026 : vérifié en direct (curl OPTIONS + POST vers
+    // api.sambanova.ai) que cette API ne renvoie AUCUN en-tête
+    // Access-Control-Allow-Origin, ni sur le préflight ni sur la réponse —
+    // contrairement à Groq/Gemini/Cohere/Muse qui l'autorisent explicitement.
+    // Ça veut dire qu'un appel direct depuis le navigateur est bloqué par le
+    // CORS à coup sûr, quelle que soit la validité de la clé : ce n'est pas
+    // un problème de réseau ponctuel ("injoignable"), c'est structurel pour
+    // une appli 100% navigateur sans serveur relais. On ne tente donc plus
+    // cet appel (il ne pouvait que perdre du temps avant d'échouer).
     if (!answer) {
       const museKey = museKeyEl.value.trim();
       if (museKey) {
@@ -5593,7 +5602,7 @@
     return withRetry(async () => {
       const res = await fetch((baseUrl || FALLBACK_DEFAULT_BASE_URL).replace(/\/$/, '') + '/chat/completions', {
         method: 'POST',
-        signal: providerTimeoutSignal(),
+        signal: providerTimeoutSignal(FALLBACK_TIMEOUT_MS),
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
         body: JSON.stringify({
           model: model || FALLBACK_DEFAULT_MODEL,
@@ -5871,8 +5880,15 @@
   // tentative individuelle : passé ce délai, on abandonne ce fournisseur et
   // on passe au suivant, au lieu d'attendre indéfiniment.
   const PROVIDER_TIMEOUT_MS = 12000;
-  function providerTimeoutSignal() {
-    return (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(PROVIDER_TIMEOUT_MS) : undefined;
+  // 30/12/2026 : le 6ᵉ fournisseur (clé perso de Mohamed, modèle/endpoint à
+  // sa discrétion) peut être plus lent que les fournisseurs gratuits — un
+  // vrai test en réunion a montré "signal timed out" dessus avec le délai de
+  // 12s. Comme c'est le DERNIER recours (plus rien après lui), on lui laisse
+  // plus de marge plutôt que de l'abandonner trop tôt pour une réponse qui
+  // aurait fini par arriver.
+  const FALLBACK_TIMEOUT_MS = 25000;
+  function providerTimeoutSignal(ms) {
+    return (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(ms || PROVIDER_TIMEOUT_MS) : undefined;
   }
   // Décrit l'erreur d'un fournisseur en une ligne courte et lisible, pour le
   // diagnostic final si TOUTE la chaîne échoue (voir plus bas).
@@ -5929,21 +5945,14 @@
         // Cohere a aussi échoué avant toute réponse : on tente SambaNova.
       }
     }
-    const sambanovaKey = sambanovaKeyEl.value.trim();
-    if (sambanovaKey) {
-      bumpApiUsage('sambanova');
-      try {
-        await streamSambaNova(sambanovaKey, prompt, providerTimeoutSignal(), (delta) => { gotAnyChunk = true; onDelta(delta); });
-        if (gotAnyChunk) { markProviderUsed('sambanova'); return; }
-        attempts.push({ provider: 'SambaNova', reason: 'réponse vide' });
-        // Pareil : SambaNova a répondu vide, on tente le dernier recours.
-      } catch (e) {
-        if (e instanceof TypeError) markNetworkIssue('SambaNova');
-        if (gotAnyChunk) throw e;
-        attempts.push({ provider: 'SambaNova', reason: describeProviderError(e) });
-        // SambaNova a aussi échoué avant toute réponse : on tente Muse Spark.
-      }
-    }
+    // 30/12/2026 : SambaNova retiré de la chaîne — vérifié en direct que son
+    // API ne supporte pas CORS (aucun en-tête Access-Control-Allow-Origin,
+    // ni au préflight ni à la réponse), donc tout appel direct depuis le
+    // navigateur échoue à coup sûr ("réseau indisponible"), quelle que soit
+    // la clé. Ce n'était pas un problème ponctuel : ça ne pouvait jamais
+    // marcher depuis cette appli (100% navigateur, sans serveur relais). Le
+    // retirer accélère aussi la chaîne de secours (un maillon de moins qui
+    // ne pouvait qu'échouer).
     const museKey = museKeyEl.value.trim();
     if (museKey) {
       bumpApiUsage('muse');
@@ -5964,7 +5973,7 @@
     if (fbKey) {
       bumpApiUsage('fallback');
       try {
-        await streamFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt, providerTimeoutSignal(), (delta) => { gotAnyChunk = true; onDelta(delta); });
+        await streamFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt, providerTimeoutSignal(FALLBACK_TIMEOUT_MS), (delta) => { gotAnyChunk = true; onDelta(delta); });
         if (gotAnyChunk) { markProviderUsed('fallback'); return; }
         attempts.push({ provider: '6ᵉ fournisseur (perso)', reason: 'réponse vide' });
       } catch (e) {

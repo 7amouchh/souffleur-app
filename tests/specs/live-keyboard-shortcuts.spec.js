@@ -48,14 +48,15 @@ const injectScript = `
         }));
       }
 
-      // --- les 5 raccourcis déclenchent le bon bouton pendant la réunion ---
+      // --- les 6 raccourcis déclenchent le bon bouton pendant la réunion ---
       setActive(document.body);
       press(' ', false, 'Space');
       press('q', false);
-      press('Q', true); // Maj+Q : Shift fait passer e.key en majuscule, géré via .toLowerCase()
+      press('Q', true); // Maj+Q : toujours actif en secours, Shift fait passer e.key en majuscule
+      press('r', false); // 30/12/2026 : raccourci direct à une touche pour "répondre au dernier passage"
       press('m', false);
       press('i', false);
-      const allFiredOnce = calls.pause === 1 && calls.capture === 1 && calls.answerLast === 1 && calls.mute === 1 && calls.micIsMe === 1;
+      const allFiredOnce = calls.pause === 1 && calls.capture === 1 && calls.answerLast === 2 && calls.mute === 1 && calls.micIsMe === 1;
 
       // --- garde-fou : ignoré si le focus est dans un champ texte ---
       const input = document.getElementById('freeChatInput');
@@ -82,7 +83,7 @@ function assert(result, pageErrors) {
     checks.push({ ok: false, label: 'pas d\'erreur runtime', detail: result.error });
     return checks;
   }
-  checks.push({ ok: result.allFiredOnce === true, label: 'les 5 raccourcis déclenchent chacun leur bouton (Espace/Q/Maj+Q/M/I)' });
+  checks.push({ ok: result.allFiredOnce === true, label: 'les 6 raccourcis déclenchent chacun leur bouton (Espace/Q/Maj+Q/R/M/I, R et Maj+Q ciblant le même bouton)' });
   checks.push({ ok: result.ignoredWhileTyping === true, label: 'un raccourci est ignoré quand le focus est dans un champ texte' });
   checks.push({ ok: result.ignoredWhenNotLive === true, label: 'un raccourci est ignoré hors de l\'écran de réunion live' });
   if (pageErrors && pageErrors.length) {
