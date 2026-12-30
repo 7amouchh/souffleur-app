@@ -5,6 +5,7 @@
   const geminiKeyEl = $('geminiKey');
   const cohereKeyEl = $('cohereKey');
   const sambanovaKeyEl = $('sambanovaKey');
+  const museKeyEl = $('museKey');
   const startChecklistEl = $('startChecklist');
   const fallbackKeyEl = $('fallbackKey');
   const fallbackBaseUrlEl = $('fallbackBaseUrl');
@@ -881,6 +882,7 @@
         geminiKeyEl.value = cfg.gemini || '';
         cohereKeyEl.value = cfg.cohere || '';
         sambanovaKeyEl.value = cfg.sambanova || '';
+        museKeyEl.value = cfg.muse || '';
         fallbackKeyEl.value = cfg.fallbackKey || '';
         fallbackBaseUrlEl.value = cfg.fallbackBaseUrl || '';
         fallbackModelEl.value = cfg.fallbackModel || '';
@@ -942,6 +944,7 @@
         gemini: geminiKeyEl.value,
         cohere: cohereKeyEl.value,
         sambanova: sambanovaKeyEl.value,
+        muse: museKeyEl.value,
         fallbackKey: fallbackKeyEl.value,
         fallbackBaseUrl: fallbackBaseUrlEl.value,
         fallbackModel: fallbackModelEl.value,
@@ -975,7 +978,7 @@
       .join('');
   }
   [deepgramKeyEl, groqKeyEl, geminiKeyEl].forEach((el) => el.addEventListener('input', renderStartChecklist));
-  [deepgramKeyEl, groqKeyEl, geminiKeyEl, cohereKeyEl, sambanovaKeyEl, fallbackKeyEl, fallbackBaseUrlEl, fallbackModelEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
+  [deepgramKeyEl, groqKeyEl, geminiKeyEl, cohereKeyEl, sambanovaKeyEl, museKeyEl, fallbackKeyEl, fallbackBaseUrlEl, fallbackModelEl, contextEl, myNameInput, entretienCvEl, entretienJobDescEl, entretienGoalsEl, entretienPitchEl, translateEnabledEl, driveUrlEl, driveTokenEl]
     .forEach((el) => el.addEventListener('change', saveConfig));
   contextEl.addEventListener('change', () => {
     const key = currentDiscussionKey();
@@ -3315,8 +3318,8 @@
   function loadApiUsage() {
     try {
       const raw = JSON.parse(localStorage.getItem('souffleur_web_api_usage') || '{}');
-      return raw.date === todayKey() ? raw : { date: todayKey(), groq: 0, gemini: 0, cohere: 0, sambanova: 0, fallback: 0 };
-    } catch (e) { return { date: todayKey(), groq: 0, gemini: 0, cohere: 0, sambanova: 0, fallback: 0 }; }
+      return raw.date === todayKey() ? raw : { date: todayKey(), groq: 0, gemini: 0, cohere: 0, sambanova: 0, muse: 0, fallback: 0 };
+    } catch (e) { return { date: todayKey(), groq: 0, gemini: 0, cohere: 0, sambanova: 0, muse: 0, fallback: 0 }; }
   }
   function bumpApiUsage(provider) {
     const u = loadApiUsage();
@@ -3330,7 +3333,7 @@
     // été atteint plus tôt que d'habitude (ex. pic lié à l'indexation RAG
     // quotidienne), plutôt que de le découvrir en pleine réunion.
     const hist = loadApiUsageHistory();
-    hist[u.date] = { groq: u.groq, gemini: u.gemini, cohere: u.cohere, sambanova: u.sambanova, fallback: u.fallback };
+    hist[u.date] = { groq: u.groq, gemini: u.gemini, cohere: u.cohere, sambanova: u.sambanova, muse: u.muse, fallback: u.fallback };
     const dates = Object.keys(hist).sort();
     while (dates.length > 30) { delete hist[dates.shift()]; }
     saveApiUsageHistory(hist);
@@ -3352,7 +3355,7 @@
     if (!dates.length) { el.innerHTML = '<div class="hint">Aucune requête IA enregistrée pour l\'instant.</div>'; return; }
     const totals = dates.map((d) => {
       const e = hist[d] || {};
-      return (e.groq || 0) + (e.gemini || 0) + (e.cohere || 0) + (e.sambanova || 0) + (e.fallback || 0);
+      return (e.groq || 0) + (e.gemini || 0) + (e.cohere || 0) + (e.sambanova || 0) + (e.muse || 0) + (e.fallback || 0);
     });
     const maxTotal = Math.max(1, Math.max(...totals));
     const barW = 20, gap = 6, chartH = 90;
@@ -3368,13 +3371,13 @@
     // (groq/gemini/fallback par jour) était déjà là mais invisible dans le
     // graphique — un empilement montre d'un coup d'œil, par exemple, une
     // journée surtout en "repli" (clé Gemini absente ou quota épuisé).
-    const PROVIDER_COLORS = { gemini: 'var(--accent)', groq: 'var(--accent-2)', cohere: 'var(--warn)', sambanova: '#c77dff', fallback: 'var(--muted)' };
+    const PROVIDER_COLORS = { gemini: 'var(--accent)', groq: 'var(--accent-2)', cohere: 'var(--warn)', sambanova: '#c77dff', muse: '#0866ff', fallback: 'var(--muted)' };
     let bars = '';
     dates.forEach((d, i) => {
       const e = hist[d] || {};
       const x = gap + i * (barW + gap);
       let yCursor = chartH;
-      ['fallback', 'sambanova', 'cohere', 'groq', 'gemini'].forEach((provider) => {
+      ['fallback', 'muse', 'sambanova', 'cohere', 'groq', 'gemini'].forEach((provider) => {
         const count = e[provider] || 0;
         if (!count) return;
         const h = Math.round((count / maxTotal) * (chartH - 16));
@@ -3391,6 +3394,7 @@
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--accent-2);margin-right:4px;"></span>Groq</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--warn);margin-right:4px;"></span>Cohere</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#c77dff;margin-right:4px;"></span>SambaNova</span>' +
+      '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#0866ff;margin-right:4px;"></span>Muse Spark</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--muted);margin-right:4px;"></span>Repli</span>' +
       '</div>';
     // width/height correspondent exactement au viewBox (plus de "100%" qui
@@ -5420,6 +5424,32 @@
     });
   }
 
+  // Muse Spark (Meta Model API, dev.meta.ai) : 5ᵉ fournisseur gratuit, ajouté
+  // le 30/12/2026. API compatible OpenAI (même forme que Groq/SambaNova/le
+  // fallback perso) : base URL https://api.meta.ai/v1, auth Bearer, modèle
+  // muse-spark-1.3 (dernière version au moment de l'ajout). Preview publique
+  // US d'après la doc officielle (developer.meta.com) — à vérifier par
+  // Mohamed lui-même avec sa propre clé (créée sur dev.meta.ai) si la
+  // disponibilité géographique ou les limites de quota posent problème.
+  const MUSE_MODEL = 'muse-spark-1.3';
+
+  async function askMuse(key, prompt) {
+    return withRetry(async () => {
+      const res = await fetch('https://api.meta.ai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+        body: JSON.stringify({
+          model: MUSE_MODEL,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.4,
+        }),
+      });
+      if (!res.ok) throw new Error('Muse Spark HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+      const data = await res.json();
+      return data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    });
+  }
+
   // Remonte le vrai message d'erreur renvoyé par l'API (Groq/Gemini
   // décrivent toujours précisément un 400 : clé invalide, modèle inconnu,
   // prompt trop long...) plutôt que de deviner à l'aveugle.
@@ -5489,6 +5519,13 @@
       if (sambanovaKey) {
         try { answer = await askSambaNova(sambanovaKey, prompt); }
         catch (e) { lastErr = e; console.warn('SambaNova a échoué, on bascule sur le fournisseur suivant :', e.message); }
+      }
+    }
+    if (!answer) {
+      const museKey = museKeyEl.value.trim();
+      if (museKey) {
+        try { answer = await askMuse(museKey, prompt); }
+        catch (e) { lastErr = e; console.warn('Muse Spark a échoué, on bascule sur le fournisseur suivant :', e.message); }
       }
     }
     if (!answer) {
@@ -5699,6 +5736,43 @@
     }
   }
 
+  // Même logique de streaming SSE que streamGroq/streamSambaNova (format
+  // OpenAI identique) — Muse Spark (Meta Model API) est compatible OpenAI.
+  async function streamMuse(key, prompt, signal, onDelta) {
+    const res = await fetch('https://api.meta.ai/v1/chat/completions', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+      body: JSON.stringify({
+        model: MUSE_MODEL,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.4,
+        stream: true,
+      }),
+    });
+    if (!res.ok) throw new Error('Muse Spark HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const line = chunk.replace(/^data:\s*/, '').trim();
+        if (!line || line === '[DONE]') continue;
+        try {
+          const json = JSON.parse(line);
+          const delta = json.choices && json.choices[0] && json.choices[0].delta && json.choices[0].delta.content;
+          if (delta) onDelta(delta);
+        } catch (e) { /* ligne SSE incomplète, ignorée */ }
+      }
+    }
+  }
+
   // Même principe pour Gemini, via son endpoint streamGenerateContent en SSE.
   async function streamGemini(key, prompt, signal, onDelta) {
     const res = await fetch(
@@ -5795,8 +5869,21 @@
       } catch (e) {
         if (e instanceof TypeError) markNetworkIssue();
         if (gotAnyChunk) throw e;
-        // SambaNova a aussi échoué avant toute réponse : dernier recours, la
-        // clé perso (5ᵉ fournisseur), si elle est renseignée.
+        // SambaNova a aussi échoué avant toute réponse : on tente Muse Spark.
+      }
+    }
+    const museKey = museKeyEl.value.trim();
+    if (museKey) {
+      bumpApiUsage('muse');
+      try {
+        await streamMuse(museKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
+        if (gotAnyChunk) return;
+        // Pareil : Muse Spark a répondu vide, on tente le dernier recours.
+      } catch (e) {
+        if (e instanceof TypeError) markNetworkIssue();
+        if (gotAnyChunk) throw e;
+        // Muse Spark a aussi échoué avant toute réponse : dernier recours, la
+        // clé perso (6ᵉ fournisseur), si elle est renseignée.
       }
     }
     const fbKey = fallbackKeyEl.value.trim();
@@ -6778,7 +6865,7 @@
     if (!globalStatusBarEl) return;
     const hist = loadHistory();
     const pending = hist.reduce((acc, m) => acc + (m.actions || []).filter((a) => !a.done).length, 0);
-    const aiActive = groqKeyEl.value.trim() ? 'Groq' : (geminiKeyEl.value.trim() ? 'Gemini' : (cohereKeyEl.value.trim() ? 'Cohere' : (sambanovaKeyEl.value.trim() ? 'SambaNova' : (fallbackKeyEl.value.trim() ? '5ᵉ fournisseur' : null))));
+    const aiActive = groqKeyEl.value.trim() ? 'Groq' : (geminiKeyEl.value.trim() ? 'Gemini' : (cohereKeyEl.value.trim() ? 'Cohere' : (sambanovaKeyEl.value.trim() ? 'SambaNova' : (museKeyEl.value.trim() ? 'Muse Spark' : (fallbackKeyEl.value.trim() ? '6ᵉ fournisseur' : null)))));
     const chips = [];
     const online = navigator.onLine;
     const recentNetIssue = Date.now() - lastNetworkErrorAt < 60000;
@@ -6789,7 +6876,7 @@
     const usage = loadApiUsage();
     chips.push(
       '<span class="status-chip" title="Nombre de requêtes IA envoyées aujourd\'hui (indicatif, pas un quota exact)">' +
-      '📊 Groq ' + (usage.groq || 0) + ' · Gemini ' + (usage.gemini || 0) + ' · Cohere ' + (usage.cohere || 0) + ' · SambaNova ' + (usage.sambanova || 0) + '</span>'
+      '📊 Groq ' + (usage.groq || 0) + ' · Gemini ' + (usage.gemini || 0) + ' · Cohere ' + (usage.cohere || 0) + ' · SambaNova ' + (usage.sambanova || 0) + ' · Muse ' + (usage.muse || 0) + '</span>'
     );
     chips.push(
       '<span class="status-chip ' + (lfsFileHandle ? 'ok' : '') + '">' +
