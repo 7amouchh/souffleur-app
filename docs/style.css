@@ -444,6 +444,16 @@
   .live-top-row > #rightColPanel { flex: 1.1; margin-top: 0 !important; }
   .live-top-row > #rightColPanel.live-transcript-pinned > summary { pointer-events: none; cursor: default; }
   .view-tab.active-view { border-color: var(--accent); color: var(--accent); }
+  .live-quicknav { display: flex; gap: 6px; margin: 10px 0 16px; flex-wrap: wrap; }
+  .live-quicknav-btn {
+    background: var(--input-bg); color: var(--muted); border: 1px solid var(--border);
+    border-radius: 10px; padding: 7px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .live-quicknav-btn.active { background: var(--item-bg); color: var(--accent); border-color: var(--accent); }
+  .live-quicknav-btn:hover:not(.active) { color: var(--text); }
+  /* Un seul écran live à la fois (29/12/2026) : voir showLiveTab dans
+     app.js, qui bascule cette classe sur les 3 blocs data-live-pane. */
+  .live-pane-hidden { display: none !important; }
   #suggestions .item { font-size: 16px; }
   .meeting-clock { font-size: 18px; }
   #dashboardGlossaryList { max-height: 72vh; overflow-y: auto; font-size: 15px; }
@@ -491,7 +501,10 @@
   #liveDashboard h2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .dash-ambiance { font-size: 12px; color: var(--muted); font-weight: 500; text-transform: none; letter-spacing: 0; display: flex; align-items: center; gap: 5px; }
   .dash-ambiance .emoji { font-size: 16px; }
-  .dash-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+  /* grid-template-columns en auto-fit (29/12/2026) : le nombre de tuiles est
+     passé de 4 à 7 (Durée/Participants/Décisions ajoutés, voir index.html),
+     une colonne fixe les aurait trop écrasées. */
+  .dash-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; margin-bottom: 10px; }
   @media (max-width: 720px) {
     .dash-metrics { grid-template-columns: repeat(2, 1fr); }
   }
@@ -505,7 +518,20 @@
   .dash-sub-label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
   .dash-gauge { height: 7px; border-radius: 4px; background: var(--border); overflow: hidden; }
   .dash-gauge-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 1s ease; }
-  .dash-speakerbar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; gap: 1px; }
+  .dash-speakerbar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; gap: 1px; margin-top: 6px; }
+  /* Donut d'équilibre de parole (29/12/2026) : même donnée que les barres
+     (calculée une seule fois dans updateDashLiveStats), juste une 2e
+     visualisation en plus, demandée pour ressembler à la maquette. Le
+     dégradé conique est posé en JS (style.background), ce bloc ne fixe
+     que la forme. */
+  .dash-speaker-wrap { display: flex; align-items: center; gap: 10px; }
+  .dash-donut {
+    width: 46px; height: 46px; border-radius: 50%; flex: none; position: relative;
+    background: conic-gradient(var(--border) 0deg 360deg);
+  }
+  .dash-donut::after {
+    content: ''; position: absolute; inset: 7px; border-radius: 50%; background: var(--item-bg);
+  }
   .dash-timeline { position: relative; height: 24px; margin-bottom: 2px; }
   .dash-timeline-line { position: absolute; top: 10px; left: 0; right: 0; height: 2px; background: var(--border); }
   .dash-timeline-dot {
@@ -516,6 +542,18 @@
   .dash-timeline-dot:hover { transform: translateX(-50%) scale(1.35); }
   .dash-timeline-dot.fact { background: var(--accent-2); }
   .dash-timeline-dot.warn { background: #f5a524; box-shadow: 0 0 0 3px rgba(245, 165, 36, .15); }
+  /* Liste de chronologie (29/12/2026) : rendu additionnel, sous la frise à
+     points existante, à partir de la même donnée (dashTimelineEvents) —
+     une ligne par évènement avec heure + libellé, comme la maquette
+     "Chronologie des événements". Rien de nouveau n'est calculé. */
+  .dash-timeline-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .dash-timeline-item { display: flex; gap: 8px; font-size: 12px; align-items: baseline; }
+  .dash-timeline-item .dash-timeline-item-t { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  .dash-timeline-item .dash-timeline-item-dot {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; align-self: center;
+  }
+  .dash-timeline-item.fact .dash-timeline-item-dot { background: var(--accent-2); }
+  .dash-timeline-item.warn .dash-timeline-item-dot { background: #f5a524; }
   .dash-alerts { display: flex; flex-direction: column-reverse; gap: 5px; max-height: 110px; overflow-y: auto; }
   .dash-alert-item {
     background: var(--border); border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0;

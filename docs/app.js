@@ -119,11 +119,25 @@
   const dashMUnansweredEl = $('dashMUnanswered');
   const dashMFactsEl = $('dashMFacts');
   const dashMQuestionsEl = $('dashMQuestions');
+  // KPI ajoutés le 29/12/2026 (voir index.html) : Durée/Participants
+  // reflètent des compteurs déjà suivis ailleurs, Décisions est le nouveau
+  // signal IA du pulse (PULSE_DECISIONS_SEP).
+  const dashMDurationEl = $('dashMDuration');
+  const dashMParticipantsEl = $('dashMParticipants');
+  const dashMDecisionsEl = $('dashMDecisions');
   const dashRhythmBarEl = $('dashRhythmBar');
   const dashRhythmLabelEl = $('dashRhythmLabel');
   const dashSpeakerBarsEl = $('dashSpeakerBars');
+  const dashSpeakerDonutEl = $('dashSpeakerDonut');
+  // Onglet Analytics (29/12/2026) : 2e jeu d'éléments, même données (voir
+  // fillSpeakerViz dans updateDashLiveStats).
+  const dashRhythmBarEl2 = $('dashRhythmBar2');
+  const dashRhythmLabelEl2 = $('dashRhythmLabel2');
+  const dashSpeakerBarsEl2 = $('dashSpeakerBars2');
+  const dashSpeakerDonutEl2 = $('dashSpeakerDonut2');
   const dashTimelineEl = $('dashTimeline');
   const dashTimelineDetailEl = $('dashTimelineDetail');
+  const dashTimelineListEl = $('dashTimelineList');
   const dashAlertsEl = $('dashAlerts');
   const setupView = $('setupView');
   const liveView = $('liveView');
@@ -137,6 +151,11 @@
   const actionsListEl = $('actionsList');
   const newActionInput = $('newActionInput');
   const addActionBtn = $('addActionBtn');
+  // Onglet "Actions" en direct (29/12/2026) : même tableau `actions` que
+  // ci-dessus, voir renderActionsInto/renderActions plus bas.
+  const liveActionsListEl = $('liveActionsList');
+  const liveActionInputEl = $('liveActionInput');
+  const liveActionAddBtn = $('liveActionAddBtn');
   const tabDashboardBtn = $('tabDashboardBtn');
   const tabMeetingBtn = $('tabMeetingBtn');
   const tabHistoryBtn = $('tabHistoryBtn');
@@ -1008,6 +1027,38 @@
   }
   micIsMeBtn.addEventListener('click', () => setMicIsMe(!micIsMe));
 
+  // ---------------- Navigation par "onglets" écran live (vrais onglets) ----------------
+  // 29/12/2026, 2e passe : 6 onglets (data-live-pane="dashboard" /
+  // "transcript" / "qa" / "summary" / "actions-live" / "analytics"), pour
+  // correspondre à la maquette "sidebar + onglets Dashboard/Transcription/
+  // Questions & Réponses/Résumé/Actions/Analytics". "Souffleur IA"
+  // (#souffleurPanel) partage data-live-pane="dashboard" avec le Dashboard,
+  // comme sur la maquette. Point sensible : les raccourcis clavier Espace /
+  // Q / Maj+Q cliquent souffleurPauseBtn/captureQuestionBtn/answerLastBtn en
+  // vérifiant offsetParent !== null — si l'onglet Dashboard n'est pas actif,
+  // ces boutons sont masqués et le raccourci resterait silencieusement
+  // inactif (voir live-keyboard-shortcuts.spec.js). On règle ça en appelant
+  // showLiveTab('dashboard') AVANT ces clics dans le handler clavier plus
+  // bas, donc l'onglet Dashboard est déjà actif au moment du clic.
+  const liveQuickNavEl = $('liveQuickNav');
+  function showLiveTab(name) {
+    document.querySelectorAll('[data-live-pane]').forEach((el) => {
+      el.classList.toggle('live-pane-hidden', el.getAttribute('data-live-pane') !== name);
+    });
+    if (liveQuickNavEl) {
+      liveQuickNavEl.querySelectorAll('.live-quicknav-btn').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-live-scroll') === name);
+      });
+    }
+    const paneEl = document.querySelector('[data-live-pane="' + name + '"]');
+    if (paneEl && paneEl.tagName === 'DETAILS') paneEl.open = true;
+  }
+  if (liveQuickNavEl) {
+    liveQuickNavEl.querySelectorAll('.live-quicknav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => showLiveTab(btn.getAttribute('data-live-scroll')));
+    });
+  }
+
   // ---------------- Onglets Transcription / Infos clés (colonne droite) ----------------
   function setRightColView(view) {
     transcriptViewEl.classList.toggle('hidden', view !== 'transcript');
@@ -1263,10 +1314,19 @@
     switch (e.code) {
       case 'Space':
         e.preventDefault(); // sinon la page défile
+        // souffleurPauseBtn partage l'onglet "dashboard" avec le Dashboard
+        // (voir index.html) : il peut être masqué par un autre onglet actif.
+        if (typeof showLiveTab === 'function') showLiveTab('dashboard');
         click(souffleurPauseBtn);
         break;
       case 'KeyQ':
         e.preventDefault();
+        // Bascule d'abord sur l'onglet Dashboard (où vit la carte Souffleur
+        // IA) : sinon, avec les vrais onglets (29/12/2026), ce bouton peut
+        // être masqué par un autre onglet actif et le clic ci-dessous ne
+        // ferait rien (voir showLiveTab plus haut et
+        // live-keyboard-shortcuts.spec.js).
+        if (typeof showLiveTab === 'function') showLiveTab('dashboard');
         if (e.shiftKey) click(answerLastBtn); // Maj+Q : répondre au dernier passage déjà dit
         else click(captureQuestionBtn); // Q : capter la prochaine phrase comme question
         break;
@@ -1313,6 +1373,9 @@
     clearInterval(meetingClockIntervalId);
     meetingClockIntervalId = setInterval(() => {
       meetingClockEl.textContent = formatClock(Date.now() - meetingStartedAt);
+      // KPI "Durée écoulée" (29/12/2026) : simple miroir du même chrono, en
+      // minutes arrondies, pour l'avoir aussi dans la rangée de KPI.
+      if (dashMDurationEl) dashMDurationEl.textContent = Math.max(0, Math.round((Date.now() - meetingStartedAt) / 60000)) + ' min';
       renderRecentFeed(); // fait glisser la fenêtre des "5 dernières minutes" même sans nouvelle ligne
       updateDashLiveStats(); // rythme + équilibre de parole, recalculés en continu
       checkLinkedDiscussionMentions(); // détecte la mention d'une autre discussion connue
@@ -3571,6 +3634,11 @@
     recentFeedDetailsEl.classList.add('hidden');
     recentFeedEl.innerHTML = '';
     resetLiveDashboard();
+    // Nouvelle réunion : on repart avec une liste d'actions vide (celles
+    // d'une réunion précédente, si l'utilisateur a enchaîné sans fermer
+    // l'onglet, ne doivent pas se mélanger avec celle-ci).
+    actions = [];
+    renderActions();
     // Bloc "Outils Entretien" : un seul show/hide pour tout le groupe (pitch
     // + questions à poser), pour une interface homogène avec Standard/
     // Daijour qui n'ont simplement pas ce bloc du tout.
@@ -4927,6 +4995,11 @@
   const PULSE_FACTS_SEP = '---FACTS---';
   const PULSE_CALLBACK_SEP = '---CALLBACK---';
   const PULSE_NEXTSTEP_SEP = '---NEXTSTEP---';
+  // Décisions (29/12/2026) : nouveau signal demandé pour le KPI "Décisions"
+  // du tableau de bord (voir maquette). Ajoutée en 8e partie (après
+  // NEXTSTEP) plutôt qu'insérée au milieu, pour ne pas décaler les 6
+  // séparateurs existants et casser un parsing qui marche déjà.
+  const PULSE_DECISIONS_SEP = '---DECISIONS---';
   function buildPulsePrompt(context, transcript, lang) {
     const langInstruction = lang === 'en'
       ? 'Reply in English.\n'
@@ -4935,15 +5008,17 @@
       langInstruction +
       (context ? ('Contexte disponible (historique des réunions précédentes, notes de préparation, bases de connaissance) :\n' + context + '\n\n') : '') +
       'Transcription de la réunion depuis le début :\n' + transcript + '\n\n' +
-      'Réponds en SEPT parties, séparées EXACTEMENT par les lignes "' + PULSE_SEP + '", "' + PULSE_COACH_SEP + '", "' +
-      PULSE_UNANSWERED_SEP + '", "' + PULSE_FACTS_SEP + '", "' + PULSE_CALLBACK_SEP + '" puis "' + PULSE_NEXTSTEP_SEP + '" :\n' +
+      'Réponds en HUIT parties, séparées EXACTEMENT par les lignes "' + PULSE_SEP + '", "' + PULSE_COACH_SEP + '", "' +
+      PULSE_UNANSWERED_SEP + '", "' + PULSE_FACTS_SEP + '", "' + PULSE_CALLBACK_SEP + '", "' + PULSE_NEXTSTEP_SEP +
+      '" puis "' + PULSE_DECISIONS_SEP + '" :\n' +
       '1) 3 à 5 points abordés jusqu\'ici, en puces courtes (quelques mots chacune, pas de phrases longues).\n' +
       '2) Après le premier séparateur, 2 à 3 questions pertinentes que l\'utilisateur pourrait poser maintenant pour faire avancer la discussion, en puces courtes.\n' +
       '3) Après le second séparateur, UN seul conseil de coaching court (1 phrase) sur la façon dont se déroule la réunion pour l\'utilisateur (ex : équilibre de parole, ton, rythme, point resté sans réponse) — rien si tout va bien.\n' +
       '4) Après le troisième séparateur, les questions posées par n\'importe qui pendant la réunion et restées SANS réponse claire jusqu\'ici, en puces courtes — rien si aucune ou si doute.\n' +
       '5) Après le quatrième séparateur, les chiffres/dates/montants précis mentionnés, chacun suivi d\'une courte info pertinente sur ce dont il s\'agit, en puces courtes — rien si aucun chiffre notable.\n' +
       '6) Après le cinquième séparateur, UNIQUEMENT si le contexte fourni ci-dessus (historique des réunions précédentes) contient quelque chose de directement utile à rappeler MAINTENANT par rapport à ce qui vient de se dire, un rappel bref (1-2 phrases) de ce qui avait déjà été dit/décidé avant sur ce point précis — sinon laisse cette partie complètement vide.\n' +
-      '7) Après le sixième séparateur, UNE seule suggestion concrète et actionnable de prochaine étape à dire/faire maintenant dans la réunion (1 phrase) — rien si c\'est prématuré ou pas assez de matière.';
+      '7) Après le sixième séparateur, UNE seule suggestion concrète et actionnable de prochaine étape à dire/faire maintenant dans la réunion (1 phrase) — rien si c\'est prématuré ou pas assez de matière.\n' +
+      '8) Après le septième séparateur, les DÉCISIONS explicitement actées/tranchées pendant la réunion (pas de simples idées ou pistes évoquées), en puces courtes (sujet de la décision en quelques mots) — rien si aucune décision claire n\'a été prise jusqu\'ici.';
   }
   async function updateMeetingPulse(groqKey, geminiKey) {
     const transcript = finalizedLines.map((l) => l.text).join(' ').slice(-6000);
@@ -4984,7 +5059,7 @@
   // (chaîne vide si un séparateur manque — réponse IA imparfaite, on affiche
   // juste ce qu'on a au lieu de planter).
   function splitPulseAnswer(answer) {
-    const seps = [PULSE_SEP, PULSE_COACH_SEP, PULSE_UNANSWERED_SEP, PULSE_FACTS_SEP, PULSE_CALLBACK_SEP, PULSE_NEXTSTEP_SEP];
+    const seps = [PULSE_SEP, PULSE_COACH_SEP, PULSE_UNANSWERED_SEP, PULSE_FACTS_SEP, PULSE_CALLBACK_SEP, PULSE_NEXTSTEP_SEP, PULSE_DECISIONS_SEP];
     const parts = [];
     let rest = answer;
     seps.forEach((sep) => {
@@ -4998,15 +5073,16 @@
       }
     });
     parts.push(rest.trim());
-    return parts; // [topics, questions, coach, unanswered, facts, callback, nextStep]
+    return parts; // [topics, questions, coach, unanswered, facts, callback, nextStep, decisions]
   }
   function renderMeetingPulse(answer) {
-    const [topicsText, questionsText, coachText, unansweredText, factsText, callbackText, nextStepText] = splitPulseAnswer(answer);
+    const [topicsText, questionsText, coachText, unansweredText, factsText, callbackText, nextStepText, decisionsText] = splitPulseAnswer(answer);
     const toBullets = (t) => t.split('\n').map((l) => l.replace(/^[-*•\d.]+\s*/, '').trim()).filter(Boolean);
     const topics = toBullets(topicsText);
     const questions = toBullets(questionsText);
     const unanswered = toBullets(unansweredText);
     const facts = toBullets(factsText);
+    const decisions = toBullets(decisionsText);
     const block = (title, bullets) => bullets.length
       ? '<div class="pulse-title" style="margin-top:6px;">' + title + '</div><ul class="pulse-list">' +
         bullets.map((b) => '<li>' + escapeHtml(b) + '</li>').join('') + '</ul>'
@@ -5023,9 +5099,10 @@
       textBlock('🧭 Coaching', coachText) +
       block('🕳️ Questions restées sans réponse', unanswered) +
       block('🔢 Chiffres &amp; infos clés', facts) +
+      block('⚖️ Décisions actées', decisions) +
       textBlock('⏮️ Rappel du contexte précédent', callbackText) +
       textBlock('➡️ Prochaine étape suggérée', nextStepText);
-    updateLiveDashboardFromPulse(topics, unanswered, facts, questions, coachText, nextStepText);
+    updateLiveDashboardFromPulse(topics, unanswered, facts, questions, coachText, nextStepText, decisions);
   }
 
   // ---------------- Tableau de bord vivant ----------------
@@ -5047,14 +5124,21 @@
     dashPrevNextStep = '';
     dashLinkedDiscCheckedIdx = 0;
     dashAlertedLinkedDiscussions = new Set();
-    [dashMPointsEl, dashMUnansweredEl, dashMFactsEl, dashMQuestionsEl].forEach((el) => { if (el) el.textContent = '0'; });
+    [dashMPointsEl, dashMUnansweredEl, dashMFactsEl, dashMQuestionsEl, dashMDecisionsEl, dashMParticipantsEl].forEach((el) => { if (el) el.textContent = '0'; });
+    if (dashMDurationEl) dashMDurationEl.textContent = '0 min';
     if (dashRhythmBarEl) dashRhythmBarEl.style.width = '0%';
     if (dashRhythmLabelEl) dashRhythmLabelEl.textContent = 'Posé';
+    if (dashRhythmBarEl2) dashRhythmBarEl2.style.width = '0%';
+    if (dashRhythmLabelEl2) dashRhythmLabelEl2.textContent = 'Posé';
     if (dashAmbianceEmojiEl) dashAmbianceEmojiEl.textContent = '🙂';
     if (dashAmbianceLabelEl) dashAmbianceLabelEl.textContent = 'Calme';
     if (dashSpeakerBarsEl) dashSpeakerBarsEl.innerHTML = '';
+    if (dashSpeakerDonutEl) dashSpeakerDonutEl.style.background = '';
+    if (dashSpeakerBarsEl2) dashSpeakerBarsEl2.innerHTML = '';
+    if (dashSpeakerDonutEl2) dashSpeakerDonutEl2.style.background = '';
     if (dashTimelineEl) dashTimelineEl.querySelectorAll('.dash-timeline-dot').forEach((d) => d.remove());
     if (dashTimelineDetailEl) dashTimelineDetailEl.textContent = "Pas encore d'évènement détecté.";
+    if (dashTimelineListEl) dashTimelineListEl.innerHTML = '';
     if (dashAlertsEl) dashAlertsEl.innerHTML = '<div class="hint">Rien à signaler pour l\'instant.</div>';
   }
   // linkTopic (optionnel) : nom d'une AUTRE discussion — rend l'alerte
@@ -5115,27 +5199,54 @@
     renderDashTimeline();
   }
   function renderDashTimeline() {
-    if (!dashTimelineEl) return;
-    dashTimelineEl.querySelectorAll('.dash-timeline-dot').forEach((d) => d.remove());
-    if (!dashTimelineEvents.length) return;
-    const maxT = Math.max(1, dashTimelineEvents[dashTimelineEvents.length - 1].tSec);
-    dashTimelineEvents.forEach((ev) => {
-      const dot = document.createElement('div');
-      dot.className = 'dash-timeline-dot' + (ev.type ? ' ' + ev.type : '');
-      const pct = Math.min(96, Math.max(4, (ev.tSec / maxT) * 100));
-      dot.style.left = pct + '%';
-      dot.title = ev.label;
-      dot.addEventListener('click', () => {
-        dashTimelineDetailEl.textContent = formatClock(ev.tSec * 1000) + ' — ' + ev.detail;
-      });
-      dashTimelineEl.appendChild(dot);
-    });
+    if (dashTimelineEl) {
+      dashTimelineEl.querySelectorAll('.dash-timeline-dot').forEach((d) => d.remove());
+      if (dashTimelineEvents.length) {
+        const maxT = Math.max(1, dashTimelineEvents[dashTimelineEvents.length - 1].tSec);
+        dashTimelineEvents.forEach((ev) => {
+          const dot = document.createElement('div');
+          dot.className = 'dash-timeline-dot' + (ev.type ? ' ' + ev.type : '');
+          const pct = Math.min(96, Math.max(4, (ev.tSec / maxT) * 100));
+          dot.style.left = pct + '%';
+          dot.title = ev.label;
+          dot.addEventListener('click', () => {
+            dashTimelineDetailEl.textContent = formatClock(ev.tSec * 1000) + ' — ' + ev.detail;
+          });
+          dashTimelineEl.appendChild(dot);
+        });
+      }
+    }
+    // Rendu additionnel (29/12/2026) : la même liste dashTimelineEvents,
+    // en liste verticale chronologique (le plus récent en haut), façon
+    // "Chronologie des événements" de la maquette — rien de recalculé.
+    if (dashTimelineListEl) {
+      if (!dashTimelineEvents.length) {
+        dashTimelineListEl.innerHTML = '';
+      } else {
+        dashTimelineListEl.innerHTML = dashTimelineEvents.slice().reverse().map((ev) =>
+          '<div class="dash-timeline-item' + (ev.type ? ' ' + ev.type : '') + '">' +
+          '<span class="dash-timeline-item-dot"></span>' +
+          '<span class="dash-timeline-item-t">' + formatClock(ev.tSec * 1000) + '</span>' +
+          '<span>' + escapeHtml(ev.label) + '</span>' +
+          '</div>'
+        ).join('');
+      }
+    }
   }
-  function updateLiveDashboardFromPulse(topics, unanswered, facts, questions, coachText, nextStepText) {
+  function updateLiveDashboardFromPulse(topics, unanswered, facts, questions, coachText, nextStepText, decisions) {
     bumpDashMetric(dashMPointsEl, topics.length);
     bumpDashMetric(dashMUnansweredEl, unanswered.length);
     bumpDashMetric(dashMFactsEl, facts.length);
     bumpDashMetric(dashMQuestionsEl, questions.length);
+    // "Décisions" ne décroît jamais au fil des pulses : chaque pulse ne
+    // revoit que la fin de la transcription, donc une décision annoncée
+    // tôt peut ne plus apparaître dans une réponse ultérieure. On garde le
+    // décompte le plus haut vu jusqu'ici plutôt que la valeur brute du
+    // dernier pulse (qui ferait "redescendre" le chiffre à l'écran).
+    if (dashMDecisionsEl && decisions) {
+      const seenMax = Math.max(parseInt(dashMDecisionsEl.textContent, 10) || 0, decisions.length);
+      bumpDashMetric(dashMDecisionsEl, seenMax);
+    }
     // Baromètre d'ambiance : reflète directement le conseil de coaching de
     // l'IA (seul signal qu'on a sur "comment ça se passe") — pas de
     // sentiment inventé.
@@ -5178,6 +5289,12 @@
     const label = pct < 25 ? 'Posé' : pct < 65 ? 'Soutenu' : 'Intense';
     if (dashRhythmBarEl) dashRhythmBarEl.style.width = pct + '%';
     if (dashRhythmLabelEl) dashRhythmLabelEl.textContent = label;
+    // Onglet Analytics (29/12/2026) : mêmes éléments rythme/équilibre de
+    // parole, dupliqués (2e jeu d'IDs, "...2") pour être montrés aussi dans
+    // l'onglet Analytics — mis à jour EN PARALLÈLE avec les mêmes valeurs
+    // calculées ci-dessus, aucune 2e source de données.
+    if (dashRhythmBarEl2) dashRhythmBarEl2.style.width = pct + '%';
+    if (dashRhythmLabelEl2) dashRhythmLabelEl2.textContent = label;
     // Équilibre de parole : proportion de mots par intervenant.
     const words = {};
     let total = 0;
@@ -5186,18 +5303,36 @@
       words[l.speakerKey] = (words[l.speakerKey] || 0) + n;
       total += n;
     });
-    if (dashSpeakerBarsEl && total > 0) {
-      const colors = ['var(--accent)', 'var(--accent-2)', 'var(--tr-color)', '#f5a524', '#22c55e'];
-      const keys = Object.keys(words).sort((a, b) => words[b] - words[a]);
-      dashSpeakerBarsEl.innerHTML = '';
-      keys.forEach((key, i) => {
-        const bar = document.createElement('div');
-        bar.style.width = Math.max(2, Math.round((words[key] / total) * 100)) + '%';
-        bar.style.background = colors[i % colors.length];
-        bar.title = labelFor(key) + ' — ' + Math.round((words[key] / total) * 100) + '%';
-        dashSpeakerBarsEl.appendChild(bar);
-      });
+    const colors = ['var(--accent)', 'var(--accent-2)', 'var(--tr-color)', '#f5a524', '#22c55e'];
+    const keys = Object.keys(words).sort((a, b) => words[b] - words[a]);
+    // Un seul calcul, rendu vers 1 ou 2 cibles DOM (Dashboard, et Analytics
+    // si présent) — factorisé pour ne pas dupliquer la logique de rendu.
+    function fillSpeakerViz(barsEl, donutEl) {
+      if (barsEl && total > 0) {
+        barsEl.innerHTML = '';
+        keys.forEach((key, i) => {
+          const bar = document.createElement('div');
+          bar.style.width = Math.max(2, Math.round((words[key] / total) * 100)) + '%';
+          bar.style.background = colors[i % colors.length];
+          bar.title = labelFor(key) + ' — ' + Math.round((words[key] / total) * 100) + '%';
+          barsEl.appendChild(bar);
+        });
+      }
+      if (donutEl && total > 0) {
+        let acc = 0;
+        const stops = keys.map((key, i) => {
+          const from = acc;
+          acc += (words[key] / total) * 360;
+          return colors[i % colors.length] + ' ' + from.toFixed(1) + 'deg ' + acc.toFixed(1) + 'deg';
+        });
+        donutEl.style.background = 'conic-gradient(' + stops.join(', ') + ')';
+      }
     }
+    fillSpeakerViz(dashSpeakerBarsEl, dashSpeakerDonutEl);
+    fillSpeakerViz(dashSpeakerBarsEl2, dashSpeakerDonutEl2);
+    // Participants : nombre d'intervenants distincts détectés dans la
+    // transcription (pas seulement ceux renommés dans speakerNames).
+    if (dashMParticipantsEl) dashMParticipantsEl.textContent = String(keys.length);
   }
 
   // Deux modèles Groq : un très rapide pour la réponse courte qu'on streame
@@ -5890,7 +6025,11 @@
   }
 
   function openFinalize() {
-    actions = [];
+    // 29/12/2026 : ne plus vider `actions` ici — depuis l'ajout de l'onglet
+    // "Actions" EN DIRECT (voir liveActionAddBtn), ce tableau peut déjà
+    // contenir des actions saisies pendant la réunion, qu'on ne doit pas
+    // perdre à la clôture. L'extraction IA plus bas (genSummaryBtn) dédoublonne
+    // déjà par texte (actions.some(...)), donc rien ne sera dupliqué.
     renderActions();
     summaryTextEl.value = '';
     correctedTextEl.value = '';
@@ -6205,8 +6344,18 @@
     }
   });
 
-  function renderActions() {
-    actionsListEl.innerHTML = '';
+  // 29/12/2026 : renderActions() alimente aussi #liveActionsList (nouvel
+  // onglet "Actions" pendant la réunion, pas seulement finalizeView) —
+  // même tableau `actions`, même fonction de rendu, juste une 2e cible DOM
+  // quand elle existe. Ce qu'on ajoute en direct se retrouve donc bien dans
+  // le récap de fin de réunion, et inversement.
+  function renderActionsInto(targetEl) {
+    if (!targetEl) return;
+    targetEl.innerHTML = '';
+    if (!actions.length) {
+      targetEl.innerHTML = '<div class="hint">Aucune action pour l\'instant — ajoute-en une, ou elles apparaîtront ici après le récap de fin de réunion.</div>';
+      return;
+    }
     actions.forEach((a, i) => {
       const row = document.createElement('div');
       row.className = 'action-row';
@@ -6228,8 +6377,12 @@
       del.textContent = '✕';
       del.addEventListener('click', () => { actions.splice(i, 1); renderActions(); });
       row.appendChild(cb); row.appendChild(txt); row.appendChild(del);
-      actionsListEl.appendChild(row);
+      targetEl.appendChild(row);
     });
+  }
+  function renderActions() {
+    renderActionsInto(actionsListEl);
+    renderActionsInto(liveActionsListEl);
   }
   addActionBtn.addEventListener('click', () => {
     const v = newActionInput.value.trim();
@@ -6238,6 +6391,17 @@
     newActionInput.value = '';
     renderActions();
   });
+  if (liveActionAddBtn) {
+    const addLiveAction = () => {
+      const v = liveActionInputEl.value.trim();
+      if (!v) return;
+      actions.push({ text: v, done: false });
+      liveActionInputEl.value = '';
+      renderActions();
+    };
+    liveActionAddBtn.addEventListener('click', addLiveAction);
+    liveActionInputEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') addLiveAction(); });
+  }
 
   finishBtn.addEventListener('click', () => {
     const entry = {
