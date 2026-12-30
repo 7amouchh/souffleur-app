@@ -3314,6 +3314,32 @@
   let recordingStartedAt = 0;
   let lastNetworkErrorAt = 0;
   function markNetworkIssue() { lastNetworkErrorAt = Date.now(); renderGlobalStatusBar(); }
+  // Fournisseur IA qui a VRAIMENT répondu à la dernière question (distinct de
+  // "IA active" ci-dessous, qui ne reflétait que l'ordre de priorité des clés
+  // configurées) — mis à jour uniquement sur un succès confirmé (texte reçu),
+  // jamais sur une simple tentative (voir bumpApiUsage, appelé avant chaque
+  // tentative, lui). Permet d'afficher en direct "qui répond en ce moment" et
+  // de notifier Mohamed quand ça bascule d'un fournisseur à un autre (ex.
+  // Groq à court de quota en pleine réunion → bascule silencieuse sur
+  // Gemini : sans ça, invisible).
+  const PROVIDER_LABELS = { groq: 'Groq', gemini: 'Gemini', cohere: 'Cohere', sambanova: 'SambaNova', muse: 'Muse Spark', fallback: '6ᵉ fournisseur (perso)' };
+  let lastUsedProvider = null;
+  function markProviderUsed(provider) {
+    if (provider === lastUsedProvider) return;
+    const prev = lastUsedProvider;
+    lastUsedProvider = provider;
+    renderGlobalStatusBar();
+    if (prev) showProviderChangeToast(prev, provider); // pas de notif au tout premier appel (rien à comparer)
+  }
+  function showProviderChangeToast(prevProvider, newProvider) {
+    const toast = document.createElement('div');
+    toast.className = 'toast-card';
+    toast.innerHTML =
+      '<div class="q">🔀 Changement de fournisseur IA</div>' +
+      '<div>' + escapeHtml(PROVIDER_LABELS[prevProvider] || prevProvider) + ' → ' + escapeHtml(PROVIDER_LABELS[newProvider] || newProvider) + '</div>';
+    toastStackEl.appendChild(toast);
+    setTimeout(() => { if (toast.parentNode) toast.remove(); }, 6000);
+  }
   function todayKey() { return new Date().toISOString().slice(0, 10); }
   function loadApiUsage() {
     try {
@@ -3633,6 +3659,8 @@
     recordingStartedAt = 0;
     lastPulseAt = 0;
     lastPulseLineCount = 0;
+    lastUsedProvider = null; // nouvelle réunion : on ne garde pas le "répond via" de la précédente
+    renderGlobalStatusBar();
     mentionedGlossaryTerms = [];
     startMeetingClock();
     renderDashboardGlossary();
@@ -4714,7 +4742,8 @@
       // incertaine, orange sinon — un repère visuel instantané, avant même
       // de lire la réponse, sur la fiabilité de ce que dit le souffleur.
       card.classList.add((sources.length && !uncertain) ? 'conf-high' : 'conf-low');
-      shortElRef.innerHTML = escapeHtml(shortText) + (uncertain ? ' <span class="badge warn">incertain</span>' : '');
+      shortElRef.innerHTML = escapeHtml(shortText) + (uncertain ? ' <span class="badge warn">incertain</span>' : '') +
+        (lastUsedProvider ? ' <span class="badge" title="Fournisseur IA qui a généré cette réponse">🤖 ' + escapeHtml(PROVIDER_LABELS[lastUsedProvider] || lastUsedProvider) + '</span>' : '');
       // Réunion en anglais : la réponse à dire reste en anglais (c'est la
       // langue de la réunion), mais on affiche en plus une traduction FR en
       // dessous pour vérifier qu'on a bien compris avant de la dire à l'oral.
@@ -5500,38 +5529,38 @@
     let answer = null;
     let lastErr = null;
     if (groqKey) {
-      try { answer = await askGroq(groqKey, prompt); }
+      try { answer = await askGroq(groqKey, prompt); if (answer) markProviderUsed('groq'); }
       catch (e) { lastErr = e; console.warn('Groq a échoué, on bascule sur le fournisseur suivant :', e.message); }
     }
     if (!answer && geminiKey) {
-      try { answer = await askGemini(geminiKey, prompt); }
+      try { answer = await askGemini(geminiKey, prompt); if (answer) markProviderUsed('gemini'); }
       catch (e) { lastErr = e; console.warn('Gemini a échoué, on bascule sur le fournisseur suivant :', e.message); }
     }
     if (!answer) {
       const cohereKey = cohereKeyEl.value.trim();
       if (cohereKey) {
-        try { answer = await askCohere(cohereKey, prompt); }
+        try { answer = await askCohere(cohereKey, prompt); if (answer) markProviderUsed('cohere'); }
         catch (e) { lastErr = e; console.warn('Cohere a échoué, on bascule sur le fournisseur suivant :', e.message); }
       }
     }
     if (!answer) {
       const sambanovaKey = sambanovaKeyEl.value.trim();
       if (sambanovaKey) {
-        try { answer = await askSambaNova(sambanovaKey, prompt); }
+        try { answer = await askSambaNova(sambanovaKey, prompt); if (answer) markProviderUsed('sambanova'); }
         catch (e) { lastErr = e; console.warn('SambaNova a échoué, on bascule sur le fournisseur suivant :', e.message); }
       }
     }
     if (!answer) {
       const museKey = museKeyEl.value.trim();
       if (museKey) {
-        try { answer = await askMuse(museKey, prompt); }
+        try { answer = await askMuse(museKey, prompt); if (answer) markProviderUsed('muse'); }
         catch (e) { lastErr = e; console.warn('Muse Spark a échoué, on bascule sur le fournisseur suivant :', e.message); }
       }
     }
     if (!answer) {
       const fbKey = fallbackKeyEl.value.trim();
       if (fbKey) {
-        try { answer = await askFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt); }
+        try { answer = await askFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt); if (answer) markProviderUsed('fallback'); }
         catch (e) { lastErr = e; }
       }
     }
@@ -5825,7 +5854,7 @@
       bumpApiUsage('groq');
       try {
         await streamGroq(groqKey, prompt, groqModel, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
-        if (gotAnyChunk) return;
+        if (gotAnyChunk) { markProviderUsed('groq'); return; }
         // Groq a répondu sans erreur mais sans aucun texte (réponse vide,
         // filtrée...) : on tente quand même Gemini au lieu d'abandonner.
       } catch (e) {
@@ -5838,7 +5867,7 @@
       bumpApiUsage('gemini');
       try {
         await streamGemini(geminiKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
-        if (gotAnyChunk) return;
+        if (gotAnyChunk) { markProviderUsed('gemini'); return; }
         // Pareil : Gemini a répondu vide, on tente le dernier recours.
       } catch (e) {
         if (e instanceof TypeError) markNetworkIssue();
@@ -5851,7 +5880,7 @@
       bumpApiUsage('cohere');
       try {
         await streamCohere(cohereKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
-        if (gotAnyChunk) return;
+        if (gotAnyChunk) { markProviderUsed('cohere'); return; }
         // Pareil : Cohere a répondu vide, on tente le dernier recours.
       } catch (e) {
         if (e instanceof TypeError) markNetworkIssue();
@@ -5864,7 +5893,7 @@
       bumpApiUsage('sambanova');
       try {
         await streamSambaNova(sambanovaKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
-        if (gotAnyChunk) return;
+        if (gotAnyChunk) { markProviderUsed('sambanova'); return; }
         // Pareil : SambaNova a répondu vide, on tente le dernier recours.
       } catch (e) {
         if (e instanceof TypeError) markNetworkIssue();
@@ -5877,7 +5906,7 @@
       bumpApiUsage('muse');
       try {
         await streamMuse(museKey, prompt, undefined, (delta) => { gotAnyChunk = true; onDelta(delta); });
-        if (gotAnyChunk) return;
+        if (gotAnyChunk) { markProviderUsed('muse'); return; }
         // Pareil : Muse Spark a répondu vide, on tente le dernier recours.
       } catch (e) {
         if (e instanceof TypeError) markNetworkIssue();
@@ -5891,6 +5920,7 @@
       bumpApiUsage('fallback');
       try {
         await streamFallback(fbKey, fallbackBaseUrlEl.value.trim(), fallbackModelEl.value.trim(), prompt, undefined, onDelta);
+        markProviderUsed('fallback');
       } catch (e) {
         if (e instanceof TypeError) markNetworkIssue();
         throw e;
@@ -6897,9 +6927,11 @@
       escapeHtml(unifiedSyncState === 'error' ? unifiedSyncLastError : 'Synchro unifiée (config, clés API, historique, audio) avec le dossier Drive') +
       '">' + escapeHtml(unifiedLabel) + '</span>'
     );
+    const lastUsedLabel = lastUsedProvider ? (PROVIDER_LABELS[lastUsedProvider] || lastUsedProvider) : null;
     chips.push(
-      '<span class="status-chip ' + (aiActive ? 'ok' : 'warn') + '">' +
-      (aiActive ? '🤖 IA active : ' + aiActive : '🤖 Aucune clé IA') + '</span>'
+      '<span class="status-chip ' + ((lastUsedLabel || aiActive) ? 'ok' : 'warn') + '" title="' +
+      (lastUsedLabel ? 'Dernier fournisseur à avoir réellement répondu' : 'Ordre de priorité des clés configurées — aucune réponse reçue pour l\'instant') + '">' +
+      (lastUsedLabel ? '🤖 Répond via : ' + lastUsedLabel : (aiActive ? '🤖 IA active : ' + aiActive : '🤖 Aucune clé IA')) + '</span>'
     );
     chips.push(
       '<span class="status-chip clickable' + (pending > 0 ? ' warn' : '') + '" id="statusPendingChip" title="Voir dans l\'historique">' +
