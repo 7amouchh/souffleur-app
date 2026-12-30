@@ -1049,16 +1049,24 @@
   // bas, donc l'onglet Dashboard est déjà actif au moment du clic.
   const liveQuickNavEl = $('liveQuickNav');
   function showLiveTab(name) {
+    // 30/12/2026 : Dashboard/Transcription/Questions & Réponses ont fusionné
+    // en un seul écran toujours affiché (plus d'onglets Résumé/Actions/
+    // Analytics en direct, voir index.html) — on ne masque donc plus rien
+    // ici. `name` sert seulement à déplier le panneau Transcription (replié
+    // par défaut) quand on veut le mettre en avant (traduction live), et à
+    // marquer le bouton actif dans la nav (qui n'a plus qu'un seul bouton).
     document.querySelectorAll('[data-live-pane]').forEach((el) => {
-      el.classList.toggle('live-pane-hidden', el.getAttribute('data-live-pane') !== name);
+      el.classList.remove('live-pane-hidden');
     });
     if (liveQuickNavEl) {
       liveQuickNavEl.querySelectorAll('.live-quicknav-btn').forEach((b) => {
         b.classList.toggle('active', b.getAttribute('data-live-scroll') === name);
       });
     }
-    const paneEl = document.querySelector('[data-live-pane="' + name + '"]');
-    if (paneEl && paneEl.tagName === 'DETAILS') paneEl.open = true;
+    if (name === 'transcript') {
+      const paneEl = document.querySelector('[data-live-pane="transcript"]');
+      if (paneEl && paneEl.tagName === 'DETAILS') paneEl.open = true;
+    }
   }
   if (liveQuickNavEl) {
     liveQuickNavEl.querySelectorAll('.live-quicknav-btn').forEach((btn) => {
@@ -4373,7 +4381,12 @@
       if (lowerText.includes(g.term.toLowerCase())) mentionedGlossaryTerms.push(g);
     });
     renderDashboardGlossary(); // suit les termes mentionnés en direct (Daijour) / reste stable (Standard)
-    maybeUpdateMeetingPulse();
+    // 30/12/2026 : maybeUpdateMeetingPulse() ne tourne plus en direct —
+    // c'était un appel IA (Groq/Gemini) toutes les ~45s pendant TOUTE la
+    // réunion, pour alimenter un onglet Résumé + des KPI Dashboard qui
+    // dupliquaient exactement ce que generateRecap() calcule déjà en UN
+    // seul appel à la clôture (voir openFinalize/endMeeting). Gros coût API
+    // en direct pour un résultat déjà obtenu gratuitement après coup.
     renderRecentFeed();
 
     // Bouton "Capter une question" : la prochaine phrase dite au micro

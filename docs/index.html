@@ -294,56 +294,45 @@
           <div class="spk-chips" id="speakersLegend"></div>
         </details>
       </div>
-      <!-- Vrais onglets "un écran à la fois" (29/12/2026, 2e passe — 6
-           onglets Dashboard/Transcription/Questions & Réponses/Résumé/
-           Actions/Analytics, comme la maquette) : chaque bloc marqué
-           data-live-pane est montré seul, les autres reçoivent
-           .live-pane-hidden (display:none). "Souffleur IA" (captureQuestionBtn/
+      <!-- Un seul écran en direct (30/12/2026 : fusion Dashboard/Transcription/
+           Questions & Réponses — Résumé/Actions/Analytics ne vivent plus que
+           dans le récap de fin de réunion, voir plus bas). Avant, l'appel IA
+           "pulse" qui alimentait Résumé + certains KPI du Dashboard tournait
+           en direct toutes les ~45s pendant toute la réunion (voir
+           maybeUpdateMeetingPulse) : gros coût API pour du contenu déjà
+           regénéré par le récap IA à la clôture (generateRecap). On ne
+           masque donc plus rien ici : data-live-pane="dashboard"/"qa"/
+           "transcript" restent tous affichés en permanence, showLiveTab()
+           ne sert plus qu'à ouvrir le panneau Transcription (replié par
+           défaut) et marquer le bouton actif. "Souffleur IA" (captureQuestionBtn/
            answerLastBtn/souffleurPauseBtn) partage data-live-pane="dashboard"
-           avec #liveDashboard (comme sur la maquette, où la carte Souffleur
-           IA vit dans la vue Dashboard) — donc ces boutons restent visibles
-           tant que l'onglet Dashboard est actif. Le raccourci clavier
-           Espace/Q/Maj+Q doit quand même pouvoir les cliquer (vérifie
-           offsetParent !== null — voir live-keyboard-shortcuts.spec.js) :
-           showLiveTab('dashboard') est appelée par le handler clavier AVANT
-           ces clics, pour être sûr que l'onglet Dashboard est actif au
-           moment du clic. Voir showLiveTab dans app.js. -->
+           avec #liveDashboard — le raccourci clavier Espace/Q/Maj+Q/R clique
+           ces boutons directement (voir live-keyboard-shortcuts.spec.js). -->
       <div class="live-quicknav" id="liveQuickNav">
         <button class="live-quicknav-btn active" type="button" data-live-scroll="dashboard">📊 Dashboard</button>
-        <button class="live-quicknav-btn" type="button" data-live-scroll="transcript">📝 Transcription</button>
-        <button class="live-quicknav-btn" type="button" data-live-scroll="qa">❓ Questions &amp; Réponses</button>
-        <button class="live-quicknav-btn" type="button" data-live-scroll="summary">📝 Résumé</button>
-        <button class="live-quicknav-btn" type="button" data-live-scroll="actions-live">☑️ Actions</button>
-        <button class="live-quicknav-btn" type="button" data-live-scroll="analytics">📈 Analytics</button>
       </div>
       <!-- Pitch et Souffleur sont les deux blocs principaux pendant un
            entretien : ils restent côte à côte, en haut, bien en valeur.
            La transcription passe en dessous, repliée par défaut — utile à
            relire mais pas ce qu'on doit garder sous les yeux en direct. -->
       <!-- Tableau de bord vivant : un seul bloc, commun à Daijour, Standard
-           et Entretien (comme live-top-row juste en dessous), avec des
-           compteurs qui pulsent, une jauge de rythme, un baromètre
-           d'ambiance, l'équilibre de parole, une frise cliquable des
-           évènements détectés par le souffleur, et un flux d'alertes —
-           tout est calculé à partir des vraies données (finalizedLines et
-           le "pulse" IA), rien n'est simulé. -->
+           et Entretien (comme live-top-row juste en dessous). 30/12/2026 :
+           retiré d'ici tout ce qui dépendait du "pulse" IA (baromètre
+           d'ambiance, compteurs Questions à poser/Décisions/Points abordés/
+           Sans réponse/Chiffres clés) — ce signal ne tourne plus en direct
+           (voir maybeUpdateMeetingPulse, désormais jamais appelée pendant la
+           réunion) et ces compteurs seraient donc restés bloqués à "0" pour
+           toute la réunion. Ils réapparaissent dans le récap IA de fin de
+           réunion (generateRecap), qui couvre exactement la même chose en UN
+           seul appel après coup plutôt qu'un appel répété pendant tout le
+           live. Ce qui reste ici (durée, participants, rythme, équilibre de
+           parole, frise, alertes) vient uniquement de finalizedLines —
+           gratuit, rien n'est simulé. -->
       <div class="panel" id="liveDashboard" data-live-pane="dashboard">
-        <h2>📊 Tableau de bord — en direct
-          <span class="dash-ambiance"><span class="emoji" id="dashAmbianceEmoji">🙂</span><span id="dashAmbianceLabel">Calme</span></span>
-        </h2>
-        <!-- KPI étendus (29/12/2026) : Durée/Participants reflètent des
-             compteurs déjà suivis ailleurs (chrono de réunion, intervenants
-             détectés dans finalizedLines) ; Décisions est un nouveau signal
-             IA (8e partie du prompt "pulse", voir PULSE_DECISIONS_SEP) — pas
-             un simple renommage de "Points abordés", qui reste distinct. -->
+        <h2>📊 Tableau de bord — en direct</h2>
         <div class="dash-metrics">
           <div class="dash-metric"><div class="dash-metric-num" id="dashMDuration">0 min</div><div class="dash-metric-lbl">Durée écoulée</div></div>
           <div class="dash-metric"><div class="dash-metric-num" id="dashMParticipants">0</div><div class="dash-metric-lbl">Participants</div></div>
-          <div class="dash-metric"><div class="dash-metric-num" id="dashMQuestions">0</div><div class="dash-metric-lbl">Questions à poser</div></div>
-          <div class="dash-metric"><div class="dash-metric-num" id="dashMDecisions">0</div><div class="dash-metric-lbl">Décisions</div></div>
-          <div class="dash-metric"><div class="dash-metric-num" id="dashMPoints">0</div><div class="dash-metric-lbl">Points abordés</div></div>
-          <div class="dash-metric"><div class="dash-metric-num" id="dashMUnanswered">0</div><div class="dash-metric-lbl">Sans réponse</div></div>
-          <div class="dash-metric"><div class="dash-metric-num" id="dashMFacts">0</div><div class="dash-metric-lbl">Chiffres clés</div></div>
         </div>
         <div class="dash-row">
           <div class="dash-col">
@@ -372,6 +361,20 @@
           <div class="dash-sub-label">📡 Alertes en direct</div>
           <div class="dash-alerts" id="dashAlerts"><div class="hint">Rien à signaler pour l'instant.</div></div>
         </div>
+        <!-- Briefing + "5 dernières minutes" (30/12/2026) : rapatriés ici
+             depuis l'ancien onglet Résumé — ce sont les deux seules parties
+             de cet onglet qui ne dépendaient PAS du pulse IA (le briefing
+             relit juste les notes de préparation déjà tapées avant la
+             réunion ; "5 dernières minutes" est un rappel brut sans IA, donc
+             gratuit et instantané, voir RECENT_FEED_WINDOW_SEC). -->
+        <details id="briefingDetails" class="hidden" style="margin-top:8px;">
+          <summary style="cursor:pointer; color:var(--muted); font-size:12px;">📋 Briefing de préparation</summary>
+          <div id="briefingText" class="hint" style="white-space:pre-wrap; margin-top:6px;"></div>
+        </details>
+        <details id="recentFeedDetails" class="hidden" style="margin-top:8px;">
+          <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🕐 Les 5 dernières minutes</summary>
+          <div id="recentFeed" class="hint" style="margin-top:6px;"></div>
+        </details>
       </div>
 
       <!-- 29/12/2026 (2e passe) : "Souffleur IA" reste à côté du Dashboard
@@ -438,61 +441,20 @@
         </div>
       </div>
 
+      <!-- 30/12/2026 : Résumé (meetingPulse/briefingDetails/recentFeed),
+           Actions live (liveActionInput/liveActionsList) et Analytics
+           n'apparaissent plus ici — ils ne dépendaient que du "pulse" IA
+           (Résumé, et les compteurs d'Analytics dupliquaient de toute façon
+           ceux du Dashboard) ou étaient de toute façon déjà repris à
+           l'identique dans le récap de fin de réunion (Actions, via le même
+           tableau `actions` que finalizeView). Voir generateRecap() et le
+           panneau "Récap (IA)" + "Actions à faire" de finalizeView, qui
+           couvrent exactement ça en un seul appel après la réunion plutôt
+           qu'un appel IA répété pendant tout le live. -->
+
       <div class="panel live-pane-hidden" data-live-pane="qa">
         <h2>❓ Questions &amp; Réponses</h2>
         <div id="suggestions"><div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div></div>
-      </div>
-
-      <div class="panel live-pane-hidden" data-live-pane="summary">
-        <h2>📝 Résumé</h2>
-        <details id="briefingDetails" class="hidden">
-          <summary style="cursor:pointer; color:var(--muted); font-size:12px;">📋 Briefing de préparation</summary>
-          <div id="briefingText" class="hint" style="white-space:pre-wrap; margin-top:6px;"></div>
-        </details>
-        <div id="meetingPulse" class="hint" style="margin-top:10px;">Résumé en direct : pas encore assez de contenu pour résumer.</div>
-        <details id="recentFeedDetails" class="hidden" style="margin-top:10px;">
-          <summary style="cursor:pointer; color:var(--muted); font-size:12px;">🕐 Les 5 dernières minutes</summary>
-          <div id="recentFeed" class="hint" style="margin-top:6px;"></div>
-        </details>
-      </div>
-
-      <!-- Actions (29/12/2026) : vraie nouvelle fonctionnalité, pas un
-           renommage — pendant la réunion, `actions` (jusqu'ici rempli
-           seulement à la clôture, via le récap IA ou "Ajouter manuellement"
-           dans finalizeView) peut désormais être alimenté EN DIRECT. Même
-           tableau `actions` que finalizeView : ce qu'on ajoute ici se
-           retrouve bien dans le récap de fin de réunion. -->
-      <div class="panel live-pane-hidden" data-live-pane="actions-live">
-        <h2>☑️ Actions</h2>
-        <div class="controls" style="margin-bottom:10px;">
-          <input type="text" id="liveActionInput" placeholder="Ajouter une action à faire..." style="flex:1; min-width:160px;" />
-          <button id="liveActionAddBtn" class="secondary small" type="button">➕ Ajouter</button>
-        </div>
-        <div id="liveActionsList"><div class="hint">Aucune action pour l'instant — ajoute-en une, ou elles apparaîtront ici après le récap de fin de réunion.</div></div>
-      </div>
-
-      <!-- Analytics (29/12/2026) : reprend EXACTEMENT les mêmes données déjà
-           réelles et déjà calculées pour le Dashboard (rythme, équilibre de
-           parole) — mis à jour en parallèle par updateDashLiveStats, pas de
-           nouvelle donnée inventée. Pas de "tendance sur plusieurs réunions" :
-           ça demanderait de sauvegarder ambiance/décisions par réunion, pas
-           encore fait (voir conversation). -->
-      <div class="panel live-pane-hidden" data-live-pane="analytics">
-        <h2>📈 Analytics (réunion en cours)</h2>
-        <div class="dash-row">
-          <div class="dash-col">
-            <div class="dash-sub-label"><span>⚡ Rythme</span><span id="dashRhythmLabel2">Posé</span></div>
-            <div class="dash-gauge"><div class="dash-gauge-fill" id="dashRhythmBar2"></div></div>
-          </div>
-          <div class="dash-col">
-            <div class="dash-sub-label"><span>🗣️ Équilibre de parole</span></div>
-            <div class="dash-speaker-wrap">
-              <div class="dash-donut" id="dashSpeakerDonut2"></div>
-              <div class="dash-speakerbar" id="dashSpeakerBars2"></div>
-            </div>
-          </div>
-        </div>
-        <div class="hint" style="margin-top:8px;">Une vue par réunion type "tendance sur plusieurs réunions" demande de sauvegarder ces chiffres à chaque clôture — pas encore fait.</div>
       </div>
 
       <details class="panel live-transcript-collapsed live-pane-hidden" id="rightColPanel" data-live-pane="transcript" style="margin-top:16px;">
@@ -819,6 +781,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261230-6"></script>
+<script src="app.js?v=20261230-7"></script>
 </body>
 </html>
