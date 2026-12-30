@@ -5490,7 +5490,21 @@
   // être proposé gratuitement, Mohamed peut en choisir un autre sur
   // https://openrouter.ai/models?order=free et changer la constante
   // ci-dessous (toujours avec le suffixe ":free").
-  const OPENROUTER_MODEL = 'meta-llama/llama-3.3-70b-instruct:free';
+  //
+  // 30/12/2026 (suite) : meta-llama/llama-3.3-70b-instruct:free n'est en
+  // fait PLUS gratuit (testé en direct avec la vraie clé de Mohamed → HTTP
+  // 404 "This model is unavailable for free"). Vérifié en direct la liste
+  // réellement gratuite à cet instant (GET /api/v1/models) : la quasi-
+  // totalité des modèles gratuits actuels sont des modèles "à raisonnement"
+  // (ils envoient d'abord un long monologue interne dans delta.reasoning,
+  // parfois des dizaines de Ko, AVANT le moindre caractère dans
+  // delta.content, celui qu'on affiche) — inadapté à un souffleur en direct
+  // qui doit répondre vite. google/gemma-4-31b-it:free est le seul testé
+  // qui réponde directement, sans raisonnement, en delta.content — retenu
+  // pour ça, même s'il peut être temporairement saturé (429 "rate-limited
+  // upstream", pool gratuit partagé entre tous les utilisateurs OpenRouter) :
+  // dans ce cas raceStreamWithRetry (plus bas) réessaie déjà automatiquement.
+  const OPENROUTER_MODEL = 'google/gemma-4-31b-it:free';
   // Clé interne historique conservée : "muse" (usage/historique déjà
   // sauvegardés sous ce nom dans le fichier de sauvegarde local et sur
   // Drive — renommer casserait l'historique existant de Mohamed).
