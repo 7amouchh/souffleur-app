@@ -7282,6 +7282,12 @@
     'souffleur_web_toasts_enabled', 'souffleur_web_desktop_notif', 'souffleur_web_glossary',
     'souffleur_web_keywords', 'souffleur_web_qa_history', 'souffleur_web_history',
     'souffleur_web_discussion_notes',
+    // 30/12/2026 : les compteurs d'usage par fournisseur IA (groq/gemini/...)
+    // et leur historique 30 jours manquaient ici — après restauration sur un
+    // autre appareil/navigateur, tout le reste revenait mais le graphique
+    // d'usage repartait de zéro. Mohamed veut que "tout l'historique" soit
+    // dans le fichier de sauvegarde (local ou Drive), donc on les ajoute.
+    'souffleur_web_api_usage', 'souffleur_web_api_usage_history',
   ];
   const LFS_DB = 'souffleur_fs_handles', LFS_STORE = 'handles', LFS_KEY = 'backupFile';
   const lfsStatusEl = $('lfsStatus');
@@ -7371,6 +7377,7 @@
         loadConfig();
         renderDiscussionCards();
         renderStandardDiscussionCards();
+        renderGlobalStatusBar(); // reflète tout de suite les compteurs d'usage restaurés
       }
       lfsSetUi('connected');
     } catch (e) { lfsSetUi('error', e.message); }
@@ -7489,6 +7496,7 @@
         loadConfig();
         renderDiscussionCards();
         renderStandardDiscussionCards();
+        renderGlobalStatusBar(); // reflète tout de suite les compteurs d'usage restaurés
       }
       setUnifiedSyncState('ok');
     } catch (e) { setUnifiedSyncState('error', e.message); }
