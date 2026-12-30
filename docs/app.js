@@ -999,7 +999,11 @@
     meetingLanguageEl.value = meetingLanguage;
     setStatus('Changement de langue en cours...', 'warn');
     connectDeepgramSockets();
-    if (revealedLive) layoutLiveScreenForMeetingType();
+    // Pas de layoutLiveScreenForMeetingType() ici : changer la langue en
+    // cours de réunion ne doit plus arracher l'utilisateur de l'onglet
+    // qu'il est en train de regarder (voir le commentaire de cette
+    // fonction plus bas — elle ne choisit l'onglet par défaut qu'à
+    // l'ouverture d'une réunion, via revealLiveOnce).
   });
 
   // ---------------- Couper le micro (en direct) ----------------
@@ -3589,31 +3593,28 @@
   // navigateur ne peut capter le son d'une autre appli (Teams, etc.) QUE via
   // le partage d'écran (limitation du navigateur, pas un choix de l'app),
   // donc ce mode ne transcrit que la voix captée par le micro.
-  // En Entretien, les deux blocs principaux à garder sous les yeux sont le
-  // pitch et le souffleur (côte à côte, en haut) ; la transcription passe
-  // en dessous, repliée. En Standard/Daijour, il n'y a pas de pitch — ce
-  // qu'il faut garder sous les yeux, c'est la transcription elle-même
-  // (utile notamment pour suivre une traduction en direct lors d'une
-  // réunion en anglais), donc on revient à la disposition d'origine :
-  // transcription à gauche, souffleur à droite, toutes les deux visibles en
-  // permanence (transcription non repliable).
-  function layoutLiveScreenForMeetingType() {
-    // Réunion en français (Entretien, ou n'importe quel type si la langue
-    // choisie est "Français uniquement") : la transcription est secondaire,
-    // on la repasse en bas, repliée. En anglais ou en Auto, elle reste la
-    // colonne principale épinglée à gauche (comportement d'origine).
+  // 30/12/2026 : avec les vrais onglets (un seul écran à la fois, voir
+  // showLiveTab/data-live-pane), l'ancien système de cette fonction
+  // (déplacer rightColPanel DANS .live-top-row + forcer son .open) est
+  // devenu incompatible et cassait l'onglet Transcription : en réglage par
+  // défaut (type "standard", langue "multi"), rightColPanel finissait
+  // DÉPLACÉ comme enfant de .live-top-row — qui est masqué (.live-pane-hidden)
+  // dès qu'un autre onglet que Dashboard est actif. Résultat : même avec
+  // l'onglet Transcription "actif" et son propre live-pane-hidden retiré,
+  // son PARENT (.live-top-row) restait caché, donc l'onglet paraissait
+  // vide. showLiveTab() est désormais seul responsable de l'affichage et
+  // du `.open` de rightColPanel (toujours à sa place fixe dans le HTML,
+  // jamais déplacée). On garde seulement ici le choix de l'onglet par
+  // défaut à l'ouverture d'une réunion (jamais en cours de réunion, pour
+  // ne pas arracher l'utilisateur d'un onglet qu'il est en train de lire) :
+  // Transcription par défaut en anglais/auto (utile pour suivre une
+  // traduction en direct), Dashboard par défaut en français/entretien.
+  function layoutLiveScreenForMeetingType(isInitialReveal) {
+    if (!isInitialReveal) return;
     if (meetingType === 'entretien' || meetingLanguage === 'fr') {
-      if (rightColPanelEl.previousElementSibling !== liveTopRowEl) {
-        liveTopRowEl.insertAdjacentElement('afterend', rightColPanelEl);
-      }
-      rightColPanelEl.classList.remove('live-transcript-pinned');
-      rightColPanelEl.open = false;
+      showLiveTab('dashboard');
     } else {
-      if (rightColPanelEl.parentElement !== liveTopRowEl) {
-        liveTopRowEl.insertBefore(rightColPanelEl, liveTopRowEl.firstChild);
-      }
-      rightColPanelEl.classList.add('live-transcript-pinned');
-      rightColPanelEl.open = true;
+      showLiveTab('transcript');
     }
   }
 
@@ -3643,7 +3644,7 @@
     // + questions à poser), pour une interface homogène avec Standard/
     // Daijour qui n'ont simplement pas ce bloc du tout.
     entretienToolsDetailsEl.classList.toggle('hidden', meetingType !== 'entretien');
-    layoutLiveScreenForMeetingType();
+    layoutLiveScreenForMeetingType(true); // true = c'est l'ouverture de la réunion : choix de l'onglet par défaut
     entretienPhase = 'presentation';
     renderEntretienPhase();
     // Pitch affiché en grand (pour le lire directement à l'écran sans le
