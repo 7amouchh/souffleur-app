@@ -3339,7 +3339,7 @@
   // de notifier Mohamed quand ça bascule d'un fournisseur à un autre (ex.
   // Groq à court de quota en pleine réunion → bascule silencieuse sur
   // Gemini : sans ça, invisible).
-  const PROVIDER_LABELS = { groq: 'Groq', gemini: 'Gemini', cohere: 'Cohere', sambanova: 'SambaNova', muse: 'Muse Spark', fallback: '6ᵉ fournisseur (perso)' };
+  const PROVIDER_LABELS = { groq: 'Groq', gemini: 'Gemini', cohere: 'Cohere', sambanova: 'SambaNova', muse: 'OpenRouter', fallback: '6ᵉ fournisseur (perso)' };
   let lastUsedProvider = null;
   function markProviderUsed(provider) {
     if (provider === lastUsedProvider) return;
@@ -3437,7 +3437,7 @@
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--accent-2);margin-right:4px;"></span>Groq</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--warn);margin-right:4px;"></span>Cohere</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#c77dff;margin-right:4px;"></span>SambaNova</span>' +
-      '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#0866ff;margin-right:4px;"></span>Muse Spark</span>' +
+      '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#0866ff;margin-right:4px;"></span>OpenRouter</span>' +
       '<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--muted);margin-right:4px;"></span>Repli</span>' +
       '</div>';
     // width/height correspondent exactement au viewBox (plus de "100%" qui
@@ -5473,28 +5473,46 @@
     });
   }
 
-  // Muse Spark (Meta Model API, dev.meta.ai) : 5ᵉ fournisseur gratuit, ajouté
-  // le 30/12/2026. API compatible OpenAI (même forme que Groq/SambaNova/le
-  // fallback perso) : base URL https://api.meta.ai/v1, auth Bearer, modèle
-  // muse-spark-1.3 (dernière version au moment de l'ajout). Preview publique
-  // US d'après la doc officielle (developer.meta.com) — à vérifier par
-  // Mohamed lui-même avec sa propre clé (créée sur dev.meta.ai) si la
-  // disponibilité géographique ou les limites de quota posent problème.
-  const MUSE_MODEL = 'muse-spark-1.3';
+  // 5ᵉ fournisseur gratuit — initialement "Muse Spark" (Meta, api.meta.ai),
+  // remplacé le 30/12/2026 : ce compte Meta exigeait un moyen de paiement
+  // enregistré (HTTP 402 "Billing verification failed") avant même la
+  // première requête, donc inutilisable comme secours "100% gratuit, sans
+  // carte". Remplacé par OpenRouter (openrouter.ai) : vérifié en direct
+  // (curl OPTIONS) que l'API supporte le CORS (Access-Control-Allow-Origin:
+  // *), et d'après la doc officielle OpenRouter, les modèles suffixés
+  // ":free" ne demandent NI carte bancaire NI facturation pour fonctionner
+  // (juste une inscription par email/GitHub). API compatible OpenAI (même
+  // forme que Groq/le fallback perso) : base URL
+  // https://openrouter.ai/api/v1, auth Bearer. Quota gratuit modeste (environ
+  // 20 requêtes/minute, 50/jour sans crédit ajouté — largement de quoi
+  // dépanner en dernier recours) ; OpenRouter renouvelle régulièrement sa
+  // liste de modèles gratuits, donc si OPENROUTER_MODEL finit par ne plus
+  // être proposé gratuitement, Mohamed peut en choisir un autre sur
+  // https://openrouter.ai/models?order=free et changer la constante
+  // ci-dessous (toujours avec le suffixe ":free").
+  const OPENROUTER_MODEL = 'meta-llama/llama-3.3-70b-instruct:free';
+  // Clé interne historique conservée : "muse" (usage/historique déjà
+  // sauvegardés sous ce nom dans le fichier de sauvegarde local et sur
+  // Drive — renommer casserait l'historique existant de Mohamed).
 
   async function askMuse(key, prompt) {
     return withRetry(async () => {
-      const res = await fetch('https://api.meta.ai/v1/chat/completions', {
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         signal: providerTimeoutSignal(),
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + key,
+          'HTTP-Referer': 'https://7amouchh.github.io/souffleur-app/',
+          'X-Title': 'Souffleur',
+        },
         body: JSON.stringify({
-          model: MUSE_MODEL,
+          model: OPENROUTER_MODEL,
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.4,
         }),
       });
-      if (!res.ok) throw new Error('Muse Spark HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+      if (!res.ok) throw new Error('OpenRouter HTTP ' + res.status + ' : ' + (await safeErrText(res)));
       const data = await res.json();
       return data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     });
@@ -5577,7 +5595,7 @@
       const museKey = museKeyEl.value.trim();
       if (museKey) {
         try { answer = await askMuse(museKey, prompt); if (answer) markProviderUsed('muse'); }
-        catch (e) { lastErr = e; console.warn('Muse Spark a échoué, on bascule sur le fournisseur suivant :', e.message); }
+        catch (e) { lastErr = e; console.warn('OpenRouter a échoué, on bascule sur le fournisseur suivant :', e.message); }
       }
     }
     if (!answer) {
@@ -5802,21 +5820,27 @@
     }
   }
 
-  // Même logique de streaming SSE que streamGroq/streamSambaNova (format
-  // OpenAI identique) — Muse Spark (Meta Model API) est compatible OpenAI.
+  // Même logique de streaming SSE que streamGroq (format OpenAI identique) —
+  // OpenRouter est compatible OpenAI (voir commentaire d'askMuse plus haut :
+  // remplace Muse Spark/Meta depuis le 30/12/2026, CORS vérifié en direct).
   async function streamMuse(key, prompt, signal, onDelta) {
-    const res = await fetch('https://api.meta.ai/v1/chat/completions', {
+    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       signal,
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + key,
+        'HTTP-Referer': 'https://7amouchh.github.io/souffleur-app/',
+        'X-Title': 'Souffleur',
+      },
       body: JSON.stringify({
-        model: MUSE_MODEL,
+        model: OPENROUTER_MODEL,
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.4,
         stream: true,
       }),
     });
-    if (!res.ok) throw new Error('Muse Spark HTTP ' + res.status + ' : ' + (await safeErrText(res)));
+    if (!res.ok) throw new Error('OpenRouter HTTP ' + res.status + ' : ' + (await safeErrText(res)));
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
@@ -5971,13 +5995,13 @@
       try {
         await streamMuse(museKey, prompt, providerTimeoutSignal(), (delta) => { gotAnyChunk = true; onDelta(delta); });
         if (gotAnyChunk) { markProviderUsed('muse'); return; }
-        attempts.push({ provider: 'Muse Spark', reason: 'réponse vide' });
-        // Pareil : Muse Spark a répondu vide, on tente le dernier recours.
+        attempts.push({ provider: 'OpenRouter', reason: 'réponse vide' });
+        // Pareil : OpenRouter a répondu vide, on tente le dernier recours.
       } catch (e) {
-        if (e instanceof TypeError) markNetworkIssue('Muse Spark');
+        if (e instanceof TypeError) markNetworkIssue('OpenRouter');
         if (gotAnyChunk) throw e;
-        attempts.push({ provider: 'Muse Spark', reason: describeProviderError(e) });
-        // Muse Spark a aussi échoué avant toute réponse : dernier recours, la
+        attempts.push({ provider: 'OpenRouter', reason: describeProviderError(e) });
+        // OpenRouter a aussi échoué avant toute réponse : dernier recours, la
         // clé perso (6ᵉ fournisseur), si elle est renseignée.
       }
     }
@@ -6971,7 +6995,7 @@
     if (!globalStatusBarEl) return;
     const hist = loadHistory();
     const pending = hist.reduce((acc, m) => acc + (m.actions || []).filter((a) => !a.done).length, 0);
-    const aiActive = groqKeyEl.value.trim() ? 'Groq' : (geminiKeyEl.value.trim() ? 'Gemini' : (cohereKeyEl.value.trim() ? 'Cohere' : (sambanovaKeyEl.value.trim() ? 'SambaNova' : (museKeyEl.value.trim() ? 'Muse Spark' : (fallbackKeyEl.value.trim() ? '6ᵉ fournisseur' : null)))));
+    const aiActive = groqKeyEl.value.trim() ? 'Groq' : (geminiKeyEl.value.trim() ? 'Gemini' : (cohereKeyEl.value.trim() ? 'Cohere' : (sambanovaKeyEl.value.trim() ? 'SambaNova' : (museKeyEl.value.trim() ? 'OpenRouter' : (fallbackKeyEl.value.trim() ? '6ᵉ fournisseur' : null)))));
     const chips = [];
     const online = navigator.onLine;
     const recentNetIssue = Date.now() - lastNetworkErrorAt < 60000;

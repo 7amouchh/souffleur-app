@@ -634,25 +634,25 @@
           <input type="password" id="geminiKey" placeholder="AIza..." />
         </div>
       </div>
-      <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini/Cohere/SambaNova/Meta (Muse Spark) directement.</div>
+      <div class="hint">Les clés sont gardées uniquement dans ton navigateur (localStorage), jamais envoyées ailleurs qu'à Deepgram/Groq/Gemini/Cohere/OpenRouter directement.</div>
       <div class="row" style="margin-top:10px;">
         <div>
           <label>Clé API Cohere (optionnel, 3ᵉ secours gratuit)</label>
           <input type="password" id="cohereKey" placeholder="..." />
         </div>
         <div>
-          <label>Clé API SambaNova (optionnel, 4ᵉ secours gratuit)</label>
+          <label>Clé API SambaNova (optionnel — non utilisée actuellement)</label>
           <input type="password" id="sambanovaKey" placeholder="..." />
         </div>
       </div>
-      <div class="hint">Cohere : clé "trial" gratuite sur dashboard.cohere.com (pas de carte bancaire) — 1000 appels/mois, 20/min, usage non commercial. SambaNova : clé gratuite sur cloud.sambanova.ai (pas de carte, tant qu'aucun moyen de paiement n'est lié au compte) — limites assez serrées (de l'ordre de 20-30 requêtes/minute selon le modèle) ; à vérifier par toi-même, les infos trouvées sur ce point n'étant pas toutes cohérentes. Sollicitées seulement si les fournisseurs précédents échouent tous, avant la clé perso ci-dessous.</div>
+      <div class="hint">Cohere : clé "trial" gratuite sur dashboard.cohere.com (pas de carte bancaire) — 1000 appels/mois, 20/min, usage non commercial. SambaNova : 30/12/2026 — retirée de la chaîne de secours, son API ne supporte pas les appels directs depuis un navigateur (CORS non supporté, vérifié en direct) ; une clé ici n'est plus jamais utilisée.</div>
       <div class="row" style="margin-top:10px;">
         <div>
-          <label>Clé API Muse Spark (Meta, optionnel, 5ᵉ secours gratuit)</label>
-          <input type="password" id="museKey" placeholder="..." />
+          <label>Clé API OpenRouter (optionnel, 5ᵉ secours gratuit)</label>
+          <input type="password" id="museKey" placeholder="sk-or-v1-..." />
         </div>
       </div>
-      <div class="hint">Muse Spark (Meta Model API) : clé gratuite en preview sur dev.meta.ai (compatible OpenAI, modèle muse-spark-1.3). Sollicitée seulement si Groq, Gemini, Cohere ET SambaNova échouent tous, avant la clé perso ci-dessous.</div>
+      <div class="hint">OpenRouter (openrouter.ai) : clé gratuite sur openrouter.ai/keys (inscription email/GitHub, pas de carte bancaire pour les modèles ":free"). 30/12/2026 : remplace Muse Spark/Meta, dont le compte exigeait une carte bancaire avant la moindre requête. Sollicitée seulement si Groq, Gemini ET Cohere échouent tous, avant la clé perso ci-dessous.</div>
       <div class="row" style="margin-top:10px;">
         <div>
           <label>Clé API 6ᵉ fournisseur (optionnel, compatible OpenAI)</label>
@@ -667,7 +667,7 @@
           <input type="text" id="fallbackModel" placeholder="gpt-4o-mini" />
         </div>
       </div>
-      <div class="hint">Utilisée UNIQUEMENT si Groq, Gemini, Cohere, SambaNova ET Muse Spark échouent tous les cinq (quotas gratuits épuisés en même temps) — pour ta propre clé perso (OpenAI ou tout service compatible OpenAI). Jamais sollicitée en priorité : elle ne coûte rien tant que les 5 gratuits suffisent.</div>
+      <div class="hint">Utilisée UNIQUEMENT si Groq, Gemini, Cohere ET OpenRouter échouent tous les quatre (quotas gratuits épuisés en même temps) — pour ta propre clé perso (OpenAI ou tout service compatible OpenAI). Jamais sollicitée en priorité : elle ne coûte rien tant que les 4 gratuits suffisent.</div>
       <div class="row">
         <div>
           <label>Mon prénom (comment on t'appelle en réunion)</label>
@@ -819,6 +819,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261230-4"></script>
+<script src="app.js?v=20261230-5"></script>
 </body>
 </html>

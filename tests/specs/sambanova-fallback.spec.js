@@ -34,7 +34,7 @@ const injectScript = `
         if (String(url).indexOf('api.sambanova.ai') !== -1) {
           throw new Error('SambaNova ne devrait plus jamais être appelé');
         }
-        if (String(url).indexOf('meta.ai') !== -1 || String(url).indexOf('api.llama') !== -1 || String(url).indexOf('dev.meta') !== -1) {
+        if (String(url).indexOf('openrouter.ai') !== -1) {
           return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'réponse muse test' } }] }) };
         }
         throw new Error('URL inattendue dans le test : ' + url);
