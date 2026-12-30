@@ -5732,23 +5732,35 @@
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
+    // 30/12/2026 : testé en direct (Playground Cohere, même clé/modèle) —
+    // la clé et le modèle répondent bien, donc le "réponse vide" venait du
+    // parsing ici. L'ancien code attendait une ligne vide ("\n\n") entre
+    // chaque événement SSE, comme pour Groq/OpenAI. Mais si le serveur (ou
+    // un proxy devant lui) utilise des fins de ligne CRLF ("\r\n\r\n") au
+    // lieu de LF ("\n\n"), ou n'envoie pas de ligne vide de séparation du
+    // tout (un "data: {...}" par ligne, sans séparateur), la recherche de
+    // "\n\n" ne trouve jamais rien : tout s'accumule dans buf sans être
+    // jamais traité, et onDelta n'est jamais appelé — exactement le
+    // symptôme observé. On traite maintenant chaque ligne complète dès
+    // qu'elle arrive (JSON autonome sur une seule ligne, comme chez
+    // Cohere/OpenAI), sans dépendre d'une ligne vide de séparation.
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      buf += decoder.decode(value, { stream: true });
+      buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
       let idx;
-      while ((idx = buf.indexOf('\n\n')) >= 0) {
-        const chunk = buf.slice(0, idx);
-        buf = buf.slice(idx + 2);
-        const line = chunk.replace(/^data:\s*/, '').trim();
-        if (!line) continue;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const rawLine = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        const line = rawLine.replace(/^data:\s*/, '').trim();
+        if (!line || line === '[DONE]') continue;
         try {
           const json = JSON.parse(line);
           if (json.type === 'content-delta') {
             const delta = json.delta && json.delta.message && json.delta.message.content && json.delta.message.content.text;
             if (delta) onDelta(delta);
           }
-        } catch (e) { /* ligne SSE incomplète, ignorée */ }
+        } catch (e) { /* ligne SSE incomplète (JSON coupé en 2 lectures), ignorée */ }
       }
     }
   }
