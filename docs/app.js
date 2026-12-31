@@ -3648,29 +3648,20 @@
   // navigateur ne peut capter le son d'une autre appli (Teams, etc.) QUE via
   // le partage d'écran (limitation du navigateur, pas un choix de l'app),
   // donc ce mode ne transcrit que la voix captée par le micro.
-  // 30/12/2026 : avec les vrais onglets (un seul écran à la fois, voir
-  // showLiveTab/data-live-pane), l'ancien système de cette fonction
-  // (déplacer rightColPanel DANS .live-top-row + forcer son .open) est
-  // devenu incompatible et cassait l'onglet Transcription : en réglage par
-  // défaut (type "standard", langue "multi"), rightColPanel finissait
-  // DÉPLACÉ comme enfant de .live-top-row — qui est masqué (.live-pane-hidden)
-  // dès qu'un autre onglet que Dashboard est actif. Résultat : même avec
-  // l'onglet Transcription "actif" et son propre live-pane-hidden retiré,
-  // son PARENT (.live-top-row) restait caché, donc l'onglet paraissait
-  // vide. showLiveTab() est désormais seul responsable de l'affichage et
-  // du `.open` de rightColPanel (toujours à sa place fixe dans le HTML,
-  // jamais déplacée). On garde seulement ici le choix de l'onglet par
-  // défaut à l'ouverture d'une réunion (jamais en cours de réunion, pour
-  // ne pas arracher l'utilisateur d'un onglet qu'il est en train de lire) :
-  // Transcription par défaut en anglais/auto (utile pour suivre une
-  // traduction en direct), Dashboard par défaut en français/entretien.
+  // 31/12/2026 : avant, cette fonction dépliait automatiquement le panneau
+  // Transcription (rightColPanel) dès l'ouverture de l'écran live en
+  // anglais/auto — en pratique ça "cassait" l'ordre Souffleur → Transcription
+  // que l'utilisateur veut voir à l'écran, quelle que soit la langue (le
+  // panneau Transcription, replié par défaut, se dépliait brutalement en
+  // haut de page avant même d'avoir du contenu à montrer). On ne déplie donc
+  // plus jamais rien automatiquement : le Souffleur (toujours en premier
+  // dans le HTML, voir .live-top-row) reste la seule chose bien en vue à
+  // l'ouverture, Transcription comme Dashboard restent repliés, dans les
+  // deux langues — l'utilisateur les déplie lui-même au clic s'il veut
+  // suivre la transcription ou les KPI.
   function layoutLiveScreenForMeetingType(isInitialReveal) {
     if (!isInitialReveal) return;
-    if (meetingType === 'entretien' || meetingLanguage === 'fr') {
-      showLiveTab('dashboard');
-    } else {
-      showLiveTab('transcript');
-    }
+    showLiveTab('dashboard');
   }
 
   function revealLiveOnce() {
