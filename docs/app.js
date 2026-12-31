@@ -41,6 +41,13 @@
   const entretienToolsDetailsEl = $('entretienToolsDetails');
   const rightColPanelEl = $('rightColPanel');
   const liveTopRowEl = document.querySelector('.live-top-row');
+  // Position d'origine de la Transcription dans le HTML (après le panneau
+  // Q&R), capturée une fois avant toute manipulation — sert de point de
+  // retour fixe quand on la "dépingle" du live-top-row (31/12/2026, voir
+  // layoutLiveScreenForMeetingType), plutôt que de recalculer une position
+  // relative au Dashboard qui a pu bouger entre-temps.
+  const rightColDefaultParentEl = rightColPanelEl ? rightColPanelEl.parentElement : null;
+  const rightColDefaultNextSiblingEl = rightColPanelEl ? rightColPanelEl.nextElementSibling : null;
   const liveRecruiterQuestionsBtn = $('liveRecruiterQuestionsBtn');
   const liveRecruiterQuestionsListEl = $('liveRecruiterQuestionsList');
   const recruiterQuestionsPanelEl = $('recruiterQuestionsPanel');
@@ -1002,11 +1009,7 @@
     meetingLanguageEl.value = meetingLanguage;
     setStatus('Changement de langue en cours...', 'warn');
     connectDeepgramSockets();
-    // Pas de layoutLiveScreenForMeetingType() ici : changer la langue en
-    // cours de réunion ne doit plus arracher l'utilisateur de l'onglet
-    // qu'il est en train de regarder (voir le commentaire de cette
-    // fonction plus bas — elle ne choisit l'onglet par défaut qu'à
-    // l'ouverture d'une réunion, via revealLiveOnce).
+    if (revealedLive) layoutLiveScreenForMeetingType();
   });
 
   // ---------------- Couper le micro (en direct) ----------------
@@ -3648,20 +3651,41 @@
   // navigateur ne peut capter le son d'une autre appli (Teams, etc.) QUE via
   // le partage d'écran (limitation du navigateur, pas un choix de l'app),
   // donc ce mode ne transcrit que la voix captée par le micro.
-  // 31/12/2026 : avant, cette fonction dépliait automatiquement le panneau
-  // Transcription (rightColPanel) dès l'ouverture de l'écran live en
-  // anglais/auto — en pratique ça "cassait" l'ordre Souffleur → Transcription
-  // que l'utilisateur veut voir à l'écran, quelle que soit la langue (le
-  // panneau Transcription, replié par défaut, se dépliait brutalement en
-  // haut de page avant même d'avoir du contenu à montrer). On ne déplie donc
-  // plus jamais rien automatiquement : le Souffleur (toujours en premier
-  // dans le HTML, voir .live-top-row) reste la seule chose bien en vue à
-  // l'ouverture, Transcription comme Dashboard restent repliés, dans les
-  // deux langues — l'utilisateur les déplie lui-même au clic s'il veut
-  // suivre la transcription ou les KPI.
-  function layoutLiveScreenForMeetingType(isInitialReveal) {
-    if (!isInitialReveal) return;
-    showLiveTab('dashboard');
+  // 31/12/2026 : réintroduit la vraie disposition 2 colonnes (Transcription
+  // à GAUCHE, Souffleur à DROITE, toutes les deux ouvertes en permanence)
+  // pour une réunion en anglais — utile pour suivre une traduction en
+  // direct. En français (ou en entretien, quelle que soit la langue),
+  // Transcription repasse en bas, repliée, et le Souffleur reste seul bien
+  // en vue. En "Auto" (meetingLanguage === 'multi'), on ne tranche pas une
+  // fois pour toutes à l'ouverture : on réutilise detectReplyLanguage()
+  // (déjà utilisé pour répondre dans la bonne langue, gratuit — comptage de
+  // mots-outils FR/EN sur le texte récent) à chaque nouvelle ligne de
+  // transcription (voir l'appel ajouté juste après renderDashboardGlossary),
+  // pour basculer automatiquement en 2 colonnes si la réunion bascule en
+  // anglais, et repasser en bas si elle revient au français. isPinned/
+  // wantPinned évite de retoucher le DOM (et de refermer un panneau que
+  // l'utilisateur a ouvert à la main) quand rien n'a changé.
+  function layoutLiveScreenForMeetingType() {
+    if (!rightColPanelEl || !liveTopRowEl) return;
+    const wantPinned = meetingType !== 'entretien' && meetingLanguage !== 'fr'
+      && (meetingLanguage === 'en' || detectReplyLanguage() === 'en');
+    const isPinned = rightColPanelEl.classList.contains('live-transcript-pinned');
+    if (wantPinned === isPinned) return;
+    if (wantPinned) {
+      if (rightColPanelEl.parentElement !== liveTopRowEl) {
+        liveTopRowEl.insertBefore(rightColPanelEl, liveTopRowEl.firstChild);
+      }
+      rightColPanelEl.classList.add('live-transcript-pinned');
+      rightColPanelEl.open = true;
+    } else {
+      if (rightColDefaultNextSiblingEl) {
+        rightColDefaultParentEl.insertBefore(rightColPanelEl, rightColDefaultNextSiblingEl);
+      } else if (rightColDefaultParentEl) {
+        rightColDefaultParentEl.appendChild(rightColPanelEl);
+      }
+      rightColPanelEl.classList.remove('live-transcript-pinned');
+      rightColPanelEl.open = false;
+    }
   }
 
   function revealLiveOnce() {
@@ -3692,7 +3716,8 @@
     // + questions à poser), pour une interface homogène avec Standard/
     // Daijour qui n'ont simplement pas ce bloc du tout.
     entretienToolsDetailsEl.classList.toggle('hidden', meetingType !== 'entretien');
-    layoutLiveScreenForMeetingType(true); // true = c'est l'ouverture de la réunion : choix de l'onglet par défaut
+    showLiveTab('dashboard'); // retire live-pane-hidden (qa/transcript) dès l'ouverture, une seule fois
+    layoutLiveScreenForMeetingType(); // dispose Transcription (2 colonnes si EN/Auto-EN) dès l'ouverture
     entretienPhase = 'presentation';
     renderEntretienPhase();
     // Pitch affiché en grand (pour le lire directement à l'écran sans le
@@ -4372,6 +4397,13 @@
       if (lowerText.includes(g.term.toLowerCase())) mentionedGlossaryTerms.push(g);
     });
     renderDashboardGlossary(); // suit les termes mentionnés en direct (Daijour) / reste stable (Standard)
+    // 31/12/2026 : réévalue la disposition 2 colonnes à chaque ligne finale
+    // (gratuit, voir layoutLiveScreenForMeetingType) — c'est ce qui permet
+    // au mode "Auto" de basculer tout seul en 2 colonnes si la réunion
+    // passe du français à l'anglais, et de revenir en bas si elle repasse
+    // au français (la fonction ne touche au DOM que si l'état voulu change
+    // réellement, donc pas de reflow inutile à chaque ligne).
+    layoutLiveScreenForMeetingType();
     // 30/12/2026 : maybeUpdateMeetingPulse() ne tourne plus en direct —
     // c'était un appel IA (Groq/Gemini) toutes les ~45s pendant TOUTE la
     // réunion, pour alimenter un onglet Résumé + des KPI Dashboard qui

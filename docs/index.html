@@ -311,19 +311,19 @@
       <div class="live-quicknav" id="liveQuickNav">
         <button class="live-quicknav-btn active" type="button" data-live-scroll="dashboard">📊 Dashboard</button>
       </div>
-      <!-- 31/12/2026 : le Souffleur passe en premier, toujours — avant,
-           l'ordre DOM (Dashboard puis Souffleur) + le choix d'onglet par
-           défaut selon la langue (voir layoutLiveScreenForMeetingType plus
-           bas, qui dépliait le panneau Transcription d'office en
-           anglais/auto) faisaient qu'en français le Souffleur restait en
-           haut mais qu'en anglais la Transcription dépliée venait tout
-           casser l'ordre visuel entre les deux. Le Souffleur est
-           maintenant TOUJOURS la première chose visible à l'écran, quelle
-           que soit la langue ; le Dashboard passe juste en dessous, replié
-           par défaut (voir plus bas) pour ne pas pousser le Souffleur hors
-           de l'écran ; la Transcription reste repliée tout en bas dans les
-           deux langues (plus de dépliage automatique, voir
-           layoutLiveScreenForMeetingType). -->
+      <!-- 31/12/2026 : le Souffleur est toujours bien en vue, dans les deux
+           dispositions possibles (voir layoutLiveScreenForMeetingType) :
+           - Français (ou Entretien, quelle que soit la langue) : disposition
+             1 colonne — Souffleur en premier dans le DOM, Dashboard juste en
+             dessous (replié par défaut, voir plus bas), Transcription tout
+             en bas (repliée aussi).
+           - English only, ou Auto si le contenu récent détecté est
+             majoritairement anglais (detectReplyLanguage, réévalué à chaque
+             ligne) : disposition 2 colonnes — Transcription déplacée à
+             GAUCHE du Souffleur (à l'intérieur de .live-top-row ci-dessous),
+             dépliée en permanence, utile pour suivre une traduction en
+             direct. Si la réunion repasse au français en mode Auto, elle
+             redescend automatiquement tout en bas, repliée. -->
       <!-- 29/12/2026 (2e passe) : "Souffleur IA" reste à côté du Dashboard
            (comme sur la maquette, où la carte Souffleur IA vit DANS la vue
            Dashboard, pas dans un onglet séparé) — ce bloc partage donc le
@@ -793,6 +793,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261231-1"></script>
+<script src="app.js?v=20261231-2"></script>
 </body>
 </html>
