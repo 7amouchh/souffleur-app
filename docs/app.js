@@ -3655,28 +3655,35 @@
   // à GAUCHE, Souffleur à DROITE, toutes les deux ouvertes en permanence)
   // pour une réunion en anglais — utile pour suivre une traduction en
   // direct. En français (ou en entretien, quelle que soit la langue),
-  // Transcription repasse en bas, repliée, et le Souffleur reste seul bien
-  // en vue. En "Auto" (meetingLanguage === 'multi'), on ne tranche pas une
-  // fois pour toutes à l'ouverture : on réutilise detectReplyLanguage()
-  // (déjà utilisé pour répondre dans la bonne langue, gratuit — comptage de
-  // mots-outils FR/EN sur le texte récent) à chaque nouvelle ligne de
-  // transcription (voir l'appel ajouté juste après renderDashboardGlossary),
-  // pour basculer automatiquement en 2 colonnes si la réunion bascule en
-  // anglais, et repasser en bas si elle revient au français. isPinned/
-  // wantPinned évite de retoucher le DOM (et de refermer un panneau que
-  // l'utilisateur a ouvert à la main) quand rien n'a changé.
+  // Transcription repasse en bas, mais reste toujours dépliée elle aussi
+  // (31/12/2026 : elle ne doit plus jamais démarrer repliée). En "Auto"
+  // (meetingLanguage === 'multi'), on ne tranche pas une fois pour toutes à
+  // l'ouverture : on réutilise detectReplyLanguage() (déjà utilisé pour
+  // répondre dans la bonne langue, gratuit — comptage de mots-outils FR/EN
+  // sur le texte récent) à chaque nouvelle ligne de transcription (voir
+  // l'appel ajouté juste après renderDashboardGlossary), pour basculer
+  // automatiquement en 2 colonnes si la réunion bascule en anglais, et
+  // repasser en bas si elle revient au français. isPinned/wantPinned évite
+  // de retoucher le DOM (et de refermer un panneau que l'utilisateur a
+  // replié lui-même à la main) quand rien n'a changé — sauf au tout premier
+  // appel (meetingTranscriptLayoutApplied), qui doit toujours forcer la
+  // position ET l'ouverture, sans quoi le panneau démarrerait replié par
+  // défaut (aucun attribut "open" dans le HTML) avant la première bascule
+  // de disposition.
+  let meetingTranscriptLayoutApplied = false;
   function layoutLiveScreenForMeetingType() {
     if (!rightColPanelEl || !liveTopRowEl) return;
     const wantPinned = meetingType !== 'entretien' && meetingLanguage !== 'fr'
       && (meetingLanguage === 'en' || detectReplyLanguage() === 'en');
     const isPinned = rightColPanelEl.classList.contains('live-transcript-pinned');
-    if (wantPinned === isPinned) return;
+    const firstRun = !meetingTranscriptLayoutApplied;
+    meetingTranscriptLayoutApplied = true;
+    if (wantPinned === isPinned && !firstRun) return;
     if (wantPinned) {
       if (rightColPanelEl.parentElement !== liveTopRowEl) {
         liveTopRowEl.insertBefore(rightColPanelEl, liveTopRowEl.firstChild);
       }
       rightColPanelEl.classList.add('live-transcript-pinned');
-      rightColPanelEl.open = true;
     } else {
       if (rightColDefaultNextSiblingEl) {
         rightColDefaultParentEl.insertBefore(rightColPanelEl, rightColDefaultNextSiblingEl);
@@ -3684,8 +3691,10 @@
         rightColDefaultParentEl.appendChild(rightColPanelEl);
       }
       rightColPanelEl.classList.remove('live-transcript-pinned');
-      rightColPanelEl.open = false;
     }
+    // Toujours dépliée, qu'elle soit épinglée (colonne gauche, anglais) ou
+    // non (bas de page, français) — plus aucun cas ne la replie par défaut.
+    rightColPanelEl.open = true;
   }
 
   function revealLiveOnce() {

@@ -303,107 +303,29 @@
            regénéré par le récap IA à la clôture (generateRecap). On ne
            masque donc plus rien ici : data-live-pane="dashboard"/"qa"/
            "transcript" restent tous affichés en permanence, showLiveTab()
-           ne sert plus qu'à ouvrir le panneau Transcription (replié par
-           défaut) et marquer le bouton actif. "Souffleur IA" (captureQuestionBtn/
-           answerLastBtn/souffleurPauseBtn) partage data-live-pane="dashboard"
-           avec #liveDashboard — le raccourci clavier Espace/Q/Maj+Q/R clique
-           ces boutons directement (voir live-keyboard-shortcuts.spec.js). -->
+           ne sert plus qu'à ouvrir le panneau Transcription et marquer le
+           bouton actif. "Souffleur IA" (captureQuestionBtn/answerLastBtn/
+           souffleurPauseBtn) partage data-live-pane="dashboard" avec
+           #liveDashboard — le raccourci clavier Espace/Q/Maj+Q/R clique ces
+           boutons directement (voir live-keyboard-shortcuts.spec.js). -->
       <div class="live-quicknav" id="liveQuickNav">
         <button class="live-quicknav-btn active" type="button" data-live-scroll="dashboard">📊 Dashboard</button>
       </div>
-      <!-- 31/12/2026 : le Souffleur est toujours bien en vue, dans les deux
-           dispositions possibles (voir layoutLiveScreenForMeetingType) :
-           - Français (ou Entretien, quelle que soit la langue) : disposition
-             1 colonne — Souffleur en premier dans le DOM, Dashboard juste en
-             dessous (replié par défaut, voir plus bas), Transcription tout
-             en bas (repliée aussi).
-           - English only, ou Auto si le contenu récent détecté est
-             majoritairement anglais (detectReplyLanguage, réévalué à chaque
-             ligne) : disposition 2 colonnes — Transcription déplacée à
-             GAUCHE du Souffleur (à l'intérieur de .live-top-row ci-dessous),
-             dépliée en permanence, utile pour suivre une traduction en
-             direct. Si la réunion repasse au français en mode Auto, elle
-             redescend automatiquement tout en bas, repliée. -->
-      <!-- 29/12/2026 (2e passe) : "Souffleur IA" reste à côté du Dashboard
-           (comme sur la maquette, où la carte Souffleur IA vit DANS la vue
-           Dashboard, pas dans un onglet séparé) — ce bloc partage donc le
-           même data-live-pane="dashboard" que #liveDashboard. -->
-      <div class="live-top-row" data-live-pane="dashboard">
-        <!-- Tout ce qui est spécifique au type Entretien est regroupé ici,
-             dans UN SEUL bloc, montré/caché d'un coup (au lieu de plusieurs
-             éléments cachés séparément) — pour une interface homogène avec
-             Standard/Daijour, qui n'ont pas ce bloc. Tout son contenu
-             (phase, pitch, questions à poser) reste affiché en permanence,
-             sans repliage à cliquer : pendant l'entretien, tout doit être
-             visible d'un coup d'œil. -->
-        <div class="panel live-pitch-col hidden" id="entretienToolsDetails">
-          <!-- Titre + étapes + bouton de phase restent collés en haut du
-               bloc (sticky) pendant que le reste défile en dessous : on
-               garde toujours les boutons d'étape sous la main, sans avoir
-               à remonter tout en haut de la page. -->
-          <div class="pitch-sticky-header">
-            <h2 id="livePitchColHeading">🗣️ Mon pitch</h2>
-            <div id="entretienPhaseSteps" class="entretien-phase-steps" style="margin-bottom:8px;"></div>
-            <div class="controls" style="margin-bottom:10px; justify-content:flex-end;">
-              <button id="entretienPhaseBtn" class="secondary small" type="button"></button>
-            </div>
-          </div>
-          <!-- Phase "Mes questions au recruteur" : le pitch n'a plus lieu
-               d'être affiché, donc ce bloc passe devant (voir
-               layoutLiveQuestionsForPhase) pour être visible sans avoir à
-               chercher, au lieu de rester tout en bas sous un pitch qui n'est
-               plus utile à ce stade. -->
-          <div id="liveRecruiterQuestionsWrap">
-            <div class="controls" style="margin-bottom:8px;">
-              <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">❓ Questions à poser au recruteur</button>
-            </div>
-            <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
-          </div>
-          <div id="pitchDetails" class="hidden" style="margin-bottom:8px;">
-            <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; padding:10px; background:var(--item-bg); border-radius:10px; color:var(--item-text);"></div>
-          </div>
-        </div>
-
-        <div class="souffleur-panel live-souffleur-col" id="souffleurPanel">
-          <h2>🗣️ Souffleur <span id="souffleurBadge" class="badge hidden">0</span>
-            <button id="pipHudBtn" class="secondary small" type="button" style="margin-left:8px; font-weight:600; text-transform:none; letter-spacing:0;">🪟 Mode flottant</button>
-            <button id="souffleurPauseBtn" class="secondary small" type="button" style="margin-left:8px; font-weight:600; text-transform:none; letter-spacing:0;" title="Coupe les suggestions IA (ne consomme plus de quota Groq/Gemini) — la transcription continue normalement.">⏸️ Mettre en pause</button>
-          </h2>
-          <div class="controls" style="margin-bottom:8px;">
-            <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
-            <button id="answerLastBtn" class="secondary small" type="button">⏪ Répondre au dernier passage</button>
-          </div>
-          <div class="controls" style="margin-bottom:8px;">
-            <input type="text" id="freeChatInput" placeholder="Poser une question libre au souffleur..." style="flex:1; min-width:160px;" />
-            <button id="freeChatBtn" class="secondary small" type="button">💬 Demander</button>
-          </div>
-          <!-- 29/12/2026 (2e passe) : #suggestions (capture Q&R) et
-               #meetingPulse/#briefingDetails/#recentFeed (résumé vivant)
-               déménagent dans leurs propres onglets (voir plus bas,
-               data-live-pane="qa" et "summary") pour correspondre aux
-               onglets "Questions & Réponses" / "Résumé" de la maquette.
-               Les IDs ne changent pas : aucune fonction JS qui les
-               manipule (captureQuestionBtn, renderMeetingPulse, etc.)
-               n'a besoin d'être modifiée. -->
-        </div>
-      </div>
-
-      <!-- 31/12/2026 : Tableau de bord replié par défaut (un seul <summary>
-           visible, "📊 Tableau de bord — en direct ▸") pour que le Souffleur
-           juste au-dessus reste la seule chose bien en vue à l'ouverture de
-           l'écran live — clique pour déplier durée/rythme/équilibre de
-           parole/frise/alertes. Toujours commun à Daijour, Standard et
-           Entretien. 30/12/2026 : retiré d'ici tout ce qui dépendait du
-           "pulse" IA (baromètre d'ambiance, compteurs Questions à poser/
-           Décisions/Points abordés/Sans réponse/Chiffres clés) — ce signal
-           ne tourne plus en direct (voir maybeUpdateMeetingPulse, désormais
-           jamais appelée pendant la réunion) et ces compteurs seraient donc
-           restés bloqués à "0" pour toute la réunion. Ils réapparaissent
-           dans le récap IA de fin de réunion (generateRecap), qui couvre
-           exactement la même chose en UN seul appel après coup plutôt qu'un
-           appel répété pendant tout le live. Ce qui reste ici (durée,
-           participants, rythme, équilibre de parole, frise, alertes) vient
-           uniquement de finalizedLines — gratuit, rien n'est simulé. -->
+      <!-- 31/12/2026 : Tableau de bord tout en haut de l'écran (un seul
+           <summary> visible, "📊 Tableau de bord — en direct ▸"), replié par
+           défaut — clique pour déplier durée/rythme/équilibre de parole/
+           frise/alertes. Toujours commun à Daijour, Standard et Entretien.
+           30/12/2026 : retiré d'ici tout ce qui dépendait du "pulse" IA
+           (baromètre d'ambiance, compteurs Questions à poser/Décisions/
+           Points abordés/Sans réponse/Chiffres clés) — ce signal ne tourne
+           plus en direct (voir maybeUpdateMeetingPulse, désormais jamais
+           appelée pendant la réunion) et ces compteurs seraient donc restés
+           bloqués à "0" pour toute la réunion. Ils réapparaissent dans le
+           récap IA de fin de réunion (generateRecap), qui couvre exactement
+           la même chose en UN seul appel après coup plutôt qu'un appel
+           répété pendant tout le live. Ce qui reste ici (durée, participants,
+           rythme, équilibre de parole, frise, alertes) vient uniquement de
+           finalizedLines — gratuit, rien n'est simulé. -->
       <details class="panel" id="liveDashboard" data-live-pane="dashboard">
         <summary style="cursor:pointer; color:var(--muted); font-size:13px;">📊 Tableau de bord — en direct</summary>
         <div class="dash-metrics" style="margin-top:10px;">
@@ -453,6 +375,82 @@
         </details>
       </details>
 
+      <!-- 31/12/2026 : le Souffleur (avec Questions & Réponses attachées
+           juste en dessous, dans la même carte) est désormais le premier
+           bloc après le Dashboard, dans les deux dispositions possibles
+           (voir layoutLiveScreenForMeetingType) :
+           - Français (ou Entretien, quelle que soit la langue) : disposition
+             1 colonne — Souffleur+Q&R, puis Transcription tout en bas
+             (toujours dépliée, voir plus bas).
+           - English only, ou Auto si le contenu récent détecté est
+             majoritairement anglais (detectReplyLanguage, réévalué à chaque
+             ligne) : disposition 2 colonnes — Transcription déplacée à
+             GAUCHE du Souffleur+Q&R (à l'intérieur de .live-top-row
+             ci-dessous), toujours dépliée. Si la réunion repasse au
+             français en mode Auto, elle redescend automatiquement tout en
+             bas (toujours dépliée aussi). -->
+      <div class="live-top-row" data-live-pane="dashboard">
+        <!-- Tout ce qui est spécifique au type Entretien est regroupé ici,
+             dans UN SEUL bloc, montré/caché d'un coup (au lieu de plusieurs
+             éléments cachés séparément) — pour une interface homogène avec
+             Standard/Daijour, qui n'ont pas ce bloc. Tout son contenu
+             (phase, pitch, questions à poser) reste affiché en permanence,
+             sans repliage à cliquer : pendant l'entretien, tout doit être
+             visible d'un coup d'œil. -->
+        <div class="panel live-pitch-col hidden" id="entretienToolsDetails">
+          <!-- Titre + étapes + bouton de phase restent collés en haut du
+               bloc (sticky) pendant que le reste défile en dessous : on
+               garde toujours les boutons d'étape sous la main, sans avoir
+               à remonter tout en haut de la page. -->
+          <div class="pitch-sticky-header">
+            <h2 id="livePitchColHeading">🗣️ Mon pitch</h2>
+            <div id="entretienPhaseSteps" class="entretien-phase-steps" style="margin-bottom:8px;"></div>
+            <div class="controls" style="margin-bottom:10px; justify-content:flex-end;">
+              <button id="entretienPhaseBtn" class="secondary small" type="button"></button>
+            </div>
+          </div>
+          <!-- Phase "Mes questions au recruteur" : le pitch n'a plus lieu
+               d'être affiché, donc ce bloc passe devant (voir
+               layoutLiveQuestionsForPhase) pour être visible sans avoir à
+               chercher, au lieu de rester tout en bas sous un pitch qui n'est
+               plus utile à ce stade. -->
+          <div id="liveRecruiterQuestionsWrap">
+            <div class="controls" style="margin-bottom:8px;">
+              <button id="liveRecruiterQuestionsBtn" class="secondary small" type="button">❓ Questions à poser au recruteur</button>
+            </div>
+            <div id="liveRecruiterQuestionsList" class="hidden" style="margin-bottom:8px;"></div>
+          </div>
+          <div id="pitchDetails" class="hidden" style="margin-bottom:8px;">
+            <div id="pitchText" style="white-space:pre-wrap; font-size:16px; line-height:1.5; padding:10px; background:var(--item-bg); border-radius:10px; color:var(--item-text);"></div>
+          </div>
+        </div>
+
+        <div class="souffleur-panel live-souffleur-col" id="souffleurPanel">
+          <h2>🗣️ Souffleur <span id="souffleurBadge" class="badge hidden">0</span>
+            <button id="pipHudBtn" class="secondary small" type="button" style="margin-left:8px; font-weight:600; text-transform:none; letter-spacing:0;">🪟 Mode flottant</button>
+            <button id="souffleurPauseBtn" class="secondary small" type="button" style="margin-left:8px; font-weight:600; text-transform:none; letter-spacing:0;" title="Coupe les suggestions IA (ne consomme plus de quota Groq/Gemini) — la transcription continue normalement.">⏸️ Mettre en pause</button>
+          </h2>
+          <div class="controls" style="margin-bottom:8px;">
+            <button id="captureQuestionBtn" class="secondary small" type="button">🎤 Capter une question</button>
+            <button id="answerLastBtn" class="secondary small" type="button">⏪ Répondre au dernier passage</button>
+          </div>
+          <div class="controls" style="margin-bottom:8px;">
+            <input type="text" id="freeChatInput" placeholder="Poser une question libre au souffleur..." style="flex:1; min-width:160px;" />
+            <button id="freeChatBtn" class="secondary small" type="button">💬 Demander</button>
+          </div>
+          <!-- 31/12/2026 : Questions & Réponses reste à l'intérieur même du
+               bloc Souffleur (attaché, pas dans un panneau séparé plus bas
+               dans la page) — c'est le souffleur qui capte/affiche les
+               questions, donc les deux vivent ensemble dans la même carte.
+               data-live-pane="qa" est conservé pour showLiveTab() mais ne
+               désigne plus qu'une portion de ce bloc. -->
+          <div data-live-pane="qa" style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border, rgba(255,255,255,.08));">
+            <h2 style="font-size:16px;">❓ Questions &amp; Réponses</h2>
+            <div id="suggestions"><div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div></div>
+          </div>
+        </div>
+      </div>
+
       <!-- 30/12/2026 : Résumé (meetingPulse/briefingDetails/recentFeed),
            Actions live (liveActionInput/liveActionsList) et Analytics
            n'apparaissent plus ici — ils ne dépendaient que du "pulse" IA
@@ -464,12 +462,13 @@
            couvrent exactement ça en un seul appel après la réunion plutôt
            qu'un appel IA répété pendant tout le live. -->
 
-      <div class="panel live-pane-hidden" data-live-pane="qa">
-        <h2>❓ Questions &amp; Réponses</h2>
-        <div id="suggestions"><div class="hint">Les questions détectées, et les phrases contenant un mot-clé déclencheur, apparaissent ici.</div></div>
-      </div>
-
-      <details class="panel live-transcript-collapsed live-pane-hidden" id="rightColPanel" data-live-pane="transcript" style="margin-top:16px;">
+      <!-- 31/12/2026 : Transcription toujours affichée (dépliée), plus
+           jamais repliée par défaut — layoutLiveScreenForMeetingType() force
+           désormais .open = true dans les deux dispositions (voir plus bas
+           dans app.js). Le <summary> reste cliquable si l'utilisateur veut
+           la replier manuellement lui-même, mais rien ne la replie plus
+           automatiquement. -->
+      <details class="panel live-pane-hidden" id="rightColPanel" data-live-pane="transcript" style="margin-top:16px;">
         <summary style="cursor:pointer; color:var(--muted); font-size:13px;">📝 Transcription / infos clés</summary>
         <div class="controls" style="margin:10px 0;">
           <button id="viewTranscriptBtn" class="secondary small view-tab" type="button">📝 Transcription</button>
@@ -793,6 +792,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261231-2"></script>
+<script src="app.js?v=20261231-3"></script>
 </body>
 </html>
